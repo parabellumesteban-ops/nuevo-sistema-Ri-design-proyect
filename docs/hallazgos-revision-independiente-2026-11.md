@@ -209,8 +209,8 @@ Cuando la segunda revisión cambió la severidad, se indican las dos, por ejempl
   3. Agregar una prueba que fuerce un error de BD y verifique que el log no contiene el correo.
 
 #### F-14 · El mínimo privilegio en PostgreSQL es opcional: por defecto la app corre como superusuario
-- **Severidad:** Alta → Media (verificada) · **Estado actual:** ABIERTO
-- **Dónde:**
+- **Severidad:** Alta → Media (verificada) · **Estado actual:** CORREGIDO (7 dic 2026, P8-B1; ver la bitácora del plan). (a) `docker-compose.prod.yml`: `migrate` aborta en producción si falta `APP_DB_PASSWORD` y ejecuta siempre `scripts/hardening-roles-db.sql` (que ahora revoca además `CREATE, TEMPORARY ON DATABASE` a `PUBLIC` y `ruiz_app`); `admin` y `portal` soportan archivo separado `${APP_ENV_FILE:-.env}` y blanquean en `environment:` `POSTGRES_PASSWORD`, `DATABASE_URL_MIGRACIONES` y `APP_DB_PASSWORD`; `pgbouncer` espera a `migrate` y autentica `ruiz_app` con `APP_DB_PASSWORD`. (b) `scripts/verificar-pre-salida.mjs` (`evaluarEntornoProduccion`, `verificarPrivilegiosRolDbEnVivo`): en `--estricto` marca `FALLO` si `DATABASE_URL` no usa `ruiz_app` o si al consultar `pg_roles`/`pg_database` en vivo el rol tiene `rolsuper`, propietario de BD, `rolcreatedb`, `rolcreaterole` o `rolbypassrls`. (c) `scripts/setup-entorno.mjs` autogenera `APP_DB_PASSWORD`, y `.env.example` / `README.md` documentan `ruiz_app` como obligatorio. Pruebas reales sobre PostgreSQL 17 conectado como `ruiz_app`: `packages/operaciones/test/minimo-privilegio-e-infra-p8b1.test.ts`.
+- **Dónde (antes de la corrección):**
   - `docker-compose.prod.yml:84-86`: el endurecimiento solo corre `if [ -n "$APP_DB_PASSWORD" ]`.
   - `.env.example` usa `DATABASE_URL=postgres://ruiz:…` y el README la recomienda (`README.md:110`); el `POSTGRES_USER` de la imagen oficial es SUPERUSER.
   - admin, portal y cron cargan el `.env` completo, con `POSTGRES_PASSWORD` y `DATABASE_URL_MIGRACIONES` (`docker-compose.prod.yml:97,139,182`).
@@ -477,9 +477,9 @@ Están confirmados por la revisión de su área, pero no tuvieron una segunda re
 ### Infraestructura
 | ID | Hallazgo | Dónde | Cómo se corrige |
 |---|---|---|---|
-| M-46 | Imágenes sin fijar (`postgres:17`, `caddy:2-alpine`, `minio:latest`, `node:24`) | `docker-compose.prod.yml:262` | Versión + digest; Dependabot para compose |
-| M-47 | Se compila en el VPS, sin artefacto versionado ni rollback | `docker-compose.scale.yml:28` | Construir en CI y desplegar por digest |
-| M-48 | El drop-in de SSH `99-*` pierde contra `50-cloud-init`, y cambiar el puerto puede dejar fuera al operador | `deploy/endurecer-servidor-linux.sh:79` | `01-ruiz-hardening.conf`; validar con `sshd -T` |
+| M-46 | Imágenes sin fijar (`postgres:17`, `caddy:2-alpine`, `minio:latest`, `node:24`) | `docker-compose.prod.yml:262` | Versión + digest; Dependabot para compose. **CORREGIDO** (7 dic 2026, P8-B1): `Dockerfile` y `docker-compose.prod.yml` fijan digests `@sha256:` reales en `node:24-bookworm-slim`, `postgres:17`, `caddy:2-alpine`, `cgr.dev/chainguard/minio:latest` y `edoburu/pgbouncer:v1.23.1-p3`, y `.github/dependabot.yml` incluye `docker-compose` |
+| M-47 | Se compila en el VPS, sin artefacto versionado ni rollback | `docker-compose.scale.yml:28` | Construir en CI y desplegar por digest. **CORREGIDO** (7 dic 2026, P8-B1): `.github/workflows/release.yml` publica imágenes versionadas en `ghcr.io` y adjunta sus `@sha256:` `RepoDigests` al GitHub Release; `docker-compose.prod.yml` acepta `RUIZ_MIGRATOR_IMAGE` y `RUIZ_APP_IMAGE` para despliegue reproducible sin compilar y rollback inmediato |
+| M-48 | El drop-in de SSH `99-*` pierde contra `50-cloud-init`, y cambiar el puerto puede dejar fuera al operador | `deploy/endurecer-servidor-linux.sh:79` | `01-ruiz-hardening.conf`; validar con `sshd -T`. **CORREGIDO** (7 dic 2026, P8-B1): `deploy/endurecer-servidor-linux.sh` abre UFW para `${SSH_PORT}/tcp` antes de recargar SSH, escribe `/etc/ssh/sshd_config.d/01-ruiz-hardening.conf` (limpiando el `99-*` legado) y valida configuración efectiva con `sshd -T` |
 | M-49 | Con `STORAGE_PROVIDER=s3` (MinIO) los archivos quedan fuera del respaldo | `scripts/respaldo-sistema.mjs:168` | `mc mirror` o replicación; `prod:check` falla si no hay |
 | M-50 | Respaldos locales completos diarios sin deduplicación ni monitoreo de disco | `scripts/respaldo-sistema.mjs:189` | restic o `rsync --link-dest`; alerta al 80 % |
 

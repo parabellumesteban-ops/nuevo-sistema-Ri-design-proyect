@@ -75,27 +75,7 @@ fi
 ejecutar apt-get update -y
 ejecutar apt-get install -y --no-install-recommends ufw fail2ban chrony unattended-upgrades
 
-# 3. Endurecimiento drop-in de SSHD (no sobreescribe sshd_config principal)
-SSHD_DROPIN="/etc/ssh/sshd_config.d/99-ruiz-hardening.conf"
-if [[ "$MODO" == "dry-run" ]]; then
-  echo "[dry-run] Escribir $SSHD_DROPIN (PermitRootLogin no, PasswordAuthentication no, KbdInteractiveAuthentication no, Port $SSH_PORT)"
-else
-  cat > "$SSHD_DROPIN" <<EOF
-# Endurecimiento automático ruiz-v2 (Fase 3)
-Port ${SSH_PORT}
-PermitRootLogin no
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PubkeyAuthentication yes
-MaxAuthTries 4
-X11Forwarding no
-AllowAgentForwarding no
-EOF
-  sshd -t
-  systemctl reload ssh || systemctl reload sshd
-fi
-
-# 4. Firewall perimetral UFW
+# 3. Firewall perimetral UFW (se abre el puerto SSH ANTES de recargar sshd para no dejar fuera al operador — M-48)
 ejecutar ufw default deny incoming
 ejecutar ufw default allow outgoing
 ejecutar ufw allow "${SSH_PORT}/tcp" comment "SSH administrativo"
@@ -107,6 +87,37 @@ if [[ "$MODO" == "dry-run" ]]; then
 else
   ufw --force enable
   ufw status verbose
+fi
+
+# 4. Endurecimiento drop-in de SSHD con prioridad 01-* para ganar a 50-cloud-init.conf (first-match-wins — M-48)
+SSHD_DROPIN="/etc/ssh/sshd_config.d/01-ruiz-hardening.conf"
+SSHD_DROPIN_LEGADO="/etc/ssh/sshd_config.d/99-ruiz-hardening.conf"
+if [[ "$MODO" == "dry-run" ]]; then
+  echo "[dry-run] Escribir $SSHD_DROPIN (PermitRootLogin no, PasswordAuthentication no, KbdInteractiveAuthentication no, Port $SSH_PORT) y validar con sshd -T"
+else
+  rm -f "$SSHD_DROPIN_LEGADO"
+  cat > "$SSHD_DROPIN" <<EOF
+# Endurecimiento automático ruiz-v2 (Fase 3 / M-48)
+Port ${SSH_PORT}
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+MaxAuthTries 4
+X11Forwarding no
+AllowAgentForwarding no
+EOF
+  sshd -t
+  SSHD_EFECTIVO="$(sshd -T)"
+  if ! printf '%s\n' "$SSHD_EFECTIVO" | grep -Eq '^passwordauthentication no$'; then
+    echo "ERROR (M-48): Otra regla SSH está sobreescribiendo PasswordAuthentication; revisa /etc/ssh/sshd_config y /etc/ssh/sshd_config.d/." >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$SSHD_EFECTIVO" | grep -Eq '^permitrootlogin no$'; then
+    echo "ERROR (M-48): Otra regla SSH está sobreescribiendo PermitRootLogin; revisa /etc/ssh/sshd_config y /etc/ssh/sshd_config.d/." >&2
+    exit 1
+  fi
+  systemctl reload ssh || systemctl reload sshd
 fi
 
 # 5. Servicios de protección y reloj UTC

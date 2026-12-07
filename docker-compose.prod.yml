@@ -24,7 +24,7 @@ networks:
 
 services:
   db:
-    image: postgres:17
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     restart: unless-stopped
     logging: *logging-defecto
     security_opt:
@@ -61,6 +61,7 @@ services:
     <<: *seguridad-app
     logging: *logging-defecto
     mem_limit: 512m
+    image: ${RUIZ_MIGRATOR_IMAGE:-ruizos-migrator:local}
     build:
       context: .
       target: migrator
@@ -79,29 +80,35 @@ services:
       - sh
       - -c
       - >
+        if [ -z "$$APP_DB_PASSWORD" ]; then
+          echo "ERROR (F-14): APP_DB_PASSWORD es obligatoria en produccion para endurecer el rol de minimo privilegio ruiz_app." >&2;
+          exit 1;
+        fi &&
         pnpm --filter @ruiz/db exec drizzle-kit migrate &&
         pnpm --filter @ruiz/operaciones init-admin &&
-        if [ -n "$$APP_DB_PASSWORD" ]; then
-          psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -v app_pass="$$APP_DB_PASSWORD" -v migrator_role="$${POSTGRES_USER:-ruiz}" -f scripts/hardening-roles-db.sql;
-        fi
+        psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -v app_pass="$$APP_DB_PASSWORD" -v migrator_role="$${POSTGRES_USER:-ruiz}" -f scripts/hardening-roles-db.sql
     restart: "no"
 
   admin:
     <<: *seguridad-app
     logging: *logging-defecto
     mem_limit: 1g
+    image: ${RUIZ_APP_IMAGE:-ruizos-app:local}
     build:
       context: .
       target: runner
     user: node
     env_file:
-      - .env
+      - ${APP_ENV_FILE:-.env}
     networks:
       - ruiz_interna
     environment:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: "3000"
+      POSTGRES_PASSWORD: ""
+      DATABASE_URL_MIGRACIONES: ""
+      APP_DB_PASSWORD: ""
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -133,18 +140,22 @@ services:
     <<: *seguridad-app
     logging: *logging-defecto
     mem_limit: 768m
+    image: ${RUIZ_APP_IMAGE:-ruizos-app:local}
     build:
       context: .
       target: runner
     user: node
     env_file:
-      - .env
+      - ${APP_ENV_FILE:-.env}
     networks:
       - ruiz_interna
     environment:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: "3001"
+      POSTGRES_PASSWORD: ""
+      DATABASE_URL_MIGRACIONES: ""
+      APP_DB_PASSWORD: ""
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -175,6 +186,7 @@ services:
     <<: *seguridad-app
     logging: *logging-defecto
     mem_limit: 384m
+    image: ${RUIZ_APP_IMAGE:-ruizos-app:local}
     build:
       context: .
       target: runner
@@ -206,6 +218,7 @@ services:
     <<: *seguridad-app
     logging: *logging-defecto
     mem_limit: 512m
+    image: ${RUIZ_APP_IMAGE:-ruizos-app:local}
     build:
       context: .
       target: runner
@@ -228,7 +241,7 @@ services:
     restart: "no"
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: [ "tls" ]
     restart: unless-stopped
     logging: *logging-defecto
@@ -259,7 +272,7 @@ services:
       - ruiz_v2_caddy_config:/config
 
   minio:
-    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest}
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c}
     profiles: [ "minio" ]
     restart: unless-stopped
     logging: *logging-defecto
@@ -279,7 +292,7 @@ services:
       - ruiz_v2_minio_data:/data
 
   pgbouncer:
-    image: edoburu/pgbouncer:v1.23.1-p3
+    image: edoburu/pgbouncer:v1.23.1-p3@sha256:377dec3c0e4a66a1077ec043e16a26ed5702a6d954011a7983a1457c2e070b1d
     profiles: [ "scale" ]
     restart: unless-stopped
     logging: *logging-defecto
@@ -291,11 +304,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       DB_HOST: db
       DB_PORT: "5432"
-      DB_USER: ${POSTGRES_USER:-ruiz}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      DB_USER: ${APP_DB_USER:-ruiz_app}
+      DB_PASSWORD: ${APP_DB_PASSWORD:?Define APP_DB_PASSWORD en .env para PgBouncer con ruiz_app}
       DB_NAME: ${POSTGRES_DB:-ruiz}
       LISTEN_PORT: "6432"
       POOL_MODE: transaction

@@ -31,6 +31,11 @@ ALTER ROLE ruiz_app WITH LOGIN PASSWORD :'app_pass';
 \endif
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+DO $$
+BEGIN
+  EXECUTE format('REVOKE CREATE, TEMPORARY ON DATABASE %I FROM PUBLIC, ruiz_app', current_database());
+END
+$$;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ruiz_app;
 GRANT USAGE ON SCHEMA public TO ruiz_app;
 

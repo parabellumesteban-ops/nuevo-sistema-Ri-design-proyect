@@ -50,8 +50,10 @@ jobs:
         run: |
           cp .env.example .env
           trap 'rm -f .env' EXIT
-          DATABASE_URL=postgres://ruiz:ci-pg-pass@db:5432/ruiz \
+          DATABASE_URL=postgres://ruiz_app:ci-app-pass@db:5432/ruiz \
+          DATABASE_URL_MIGRACIONES=postgres://ruiz:ci-pg-pass@db:5432/ruiz \
           POSTGRES_PASSWORD=ci-pg-pass \
+          APP_DB_PASSWORD=ci-app-pass \
           MINIO_ROOT_USER=ci-minio \
           MINIO_ROOT_PASSWORD=ci-minio-pass \
           docker compose -f docker-compose.prod.yml -f docker-compose.scale.yml \

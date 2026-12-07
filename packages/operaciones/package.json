@@ -22,7 +22,7 @@
     "@ruiz/dominio": "workspace:*",
     "@ruiz/quentli": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "fast-xml-parser": "^5.12.0",
+    "fast-xml-parser": "^5.12.1",
     "nodemailer": "^10.6.0",
     "pino": "^10.4.0",
     "react": "^19.3.1",

@@ -163,6 +163,12 @@ async function prepararEnv({ regenerar }) {
     llavesActualizadas.push('POSTGRES_PASSWORD')
   }
 
+  const appDbPassword = actual.get('APP_DB_PASSWORD') ?? ''
+  if (regenerar || !appDbPassword || appDbPassword.includes('cambia-esta') || appDbPassword.length < 16) {
+    contenido = upsertVariableEnv(contenido, 'APP_DB_PASSWORD', randomBytes(24).toString('base64url'))
+    llavesActualizadas.push('APP_DB_PASSWORD')
+  }
+
   const storageUrlSecret = actual.get('STORAGE_URL_SECRET') ?? ''
   if (regenerar || storageUrlSecret.length < 32) {
     contenido = upsertVariableEnv(contenido, 'STORAGE_URL_SECRET', randomBytes(32).toString('base64url'))

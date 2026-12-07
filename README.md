@@ -78,13 +78,13 @@ pnpm setup:env
    - `INIT_ADMIN_EMAIL` e `INIT_ADMIN_PASSWORD` (>= 12 caracteres)
    - `QUENTLI_API_URL`, `QUENTLI_API_KEY`, `QUENTLI_WEBHOOK_SECRET` reales
    - `STORAGE_PROVIDER=local` con almacenamiento local persistente y respaldos verificados en `STORAGE_LOCAL_DIR` (`.storage`) y `BACKUP_DIR` (`.backups`), o `STORAGE_PROVIDER=s3` + credenciales S3/R2; y proveedor SMTP/Resend (`RESEND_API_KEY` o `SMTP_*`)
-3. Aplica migraciones (o usa `pnpm setup:server` para generar `.env` y directorios locales en servidor limpio antes de levantar contenedores), crea de forma idempotente el primer administrador y opcionalmente endurece los privilegios SQL:
+3. Aplica migraciones (o usa `pnpm setup:server` para generar `.env` y directorios locales en servidor limpio antes de levantar contenedores), crea de forma idempotente el primer administrador y aplica **obligatoriamente** el rol de mínimo privilegio `ruiz_app` (F-14):
 
 ```bash
 pnpm db:migrate
 pnpm db:init-admin
-# Opcional recomendado en producción con rol app separado (o automático en docker-compose.prod.yml definiendo APP_DB_PASSWORD):
-# psql "$DATABASE_URL_MIGRACIONES" -v app_pass='CLAVE_FUERTE' -f scripts/hardening-roles-db.sql
+# Obligatorio en producción (`migrate` en docker-compose.prod.yml lo exige con APP_DB_PASSWORD y prod:check --estricto lo verifica en vivo):
+psql "$DATABASE_URL_MIGRACIONES" -v ON_ERROR_STOP=1 -v app_pass='CLAVE_FUERTE' -f scripts/hardening-roles-db.sql
 ```
 
 4. Compila y arranca ambos servidores (`@ruiz/admin` en `:3000` y `@ruiz/portal` en `:3001`):
@@ -107,7 +107,7 @@ pnpm start
 
 ### Opción B: Con Docker Compose productivo autoalojado (`docker-compose.prod.yml`)
 
-1. Genera `.env` con `pnpm setup:server` (o `pnpm setup:env`) y ajusta `NODE_ENV=production`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL=postgres://ruiz:<clave>@db:5432/ruiz`, dominios `ADMIN_URL`/`PORTAL_URL`, `ADMIN_DOMAIN`/`PORTAL_DOMAIN`, `INIT_ADMIN_*`, Quentli y correo. Usa almacenamiento local en `${STORAGE_HOST_DIR:-./.storage}` y `${BACKUP_HOST_DIR:-./.backups}` (verificando permisos de UID `1000` en el host).
+1. Genera `.env` con `pnpm setup:server` (o `pnpm setup:env`) y ajusta `NODE_ENV=production`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` (obligatoria en producción), `POSTGRES_DB`, `DATABASE_URL_MIGRACIONES=postgres://ruiz:<clave_migrador>@db:5432/ruiz`, `DATABASE_URL=postgres://ruiz_app:<clave_app>@db:5432/ruiz`, dominios `ADMIN_URL`/`PORTAL_URL`, `ADMIN_DOMAIN`/`PORTAL_DOMAIN`, `INIT_ADMIN_*`, Quentli y correo (opcionalmente define `APP_ENV_FILE=.env.app` para aislar aún más el entorno de `admin`/`portal`). Usa almacenamiento local en `${STORAGE_HOST_DIR:-./.storage}` y `${BACKUP_HOST_DIR:-./.backups}` (verificando permisos de UID `1000` en el host).
 2. Levanta base, migraciones, alta inicial de administrador, `@ruiz/admin`, `@ruiz/portal` y el planificador autónomo `cron` (`deploy/cron-runner.mjs` con las 9 tareas):
 
 ```bash

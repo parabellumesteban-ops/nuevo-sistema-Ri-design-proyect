@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -29,14 +30,35 @@ jobs:
         run: |
           docker build --target migrator -t ruizos:migrator-check .
           docker build --target runner -t ruizos:runner-check .
+      - name: Publicar imágenes versionadas con digest en GHCR (M-47)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TAG="${GITHUB_REF_NAME}"
+          IMG_MIG="ghcr.io/${OWNER_LC}/ruizos-migrator:${TAG}"
+          IMG_APP="ghcr.io/${OWNER_LC}/ruizos-app:${TAG}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag ruizos:migrator-check "$IMG_MIG"
+          docker tag ruizos:runner-check "$IMG_APP"
+          docker push "$IMG_MIG"
+          docker push "$IMG_APP"
+          DIGEST_MIG=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG_MIG")
+          DIGEST_APP=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG_APP")
+          echo "RUIZ_MIGRATOR_DIGEST=$DIGEST_MIG" >> "$GITHUB_ENV"
+          echo "RUIZ_APP_DIGEST=$DIGEST_APP" >> "$GITHUB_ENV"
       - name: Publicar GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          NOTAS_IMG="Despliegue reproducible sin compilar en servidor (M-47):
+          - \`RUIZ_MIGRATOR_IMAGE=${RUIZ_MIGRATOR_DIGEST}\`
+          - \`RUIZ_APP_IMAGE=${RUIZ_APP_DIGEST}\`"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG ya existe; omitiendo creación."
           else
-            gh release create "$TAG" --title "RuizOS $TAG" --generate-notes
+            gh release create "$TAG" --title "RuizOS $TAG" --generate-notes --notes "$NOTAS_IMG"
           fi
