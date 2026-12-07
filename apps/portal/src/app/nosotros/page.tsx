@@ -133,7 +133,7 @@ export default async function PaginaNosotros() {
               </p>
             </div>
             <div className="flex flex-col items-center justify-center gap-4 border border-borde bg-superficie p-8 text-center">
-              <IsotipoRuiz className="size-24" />
+              <IsotipoRuiz className="h-28" />
               <div>
                 <p className="text-sm font-bold tracking-[0.16em] text-texto uppercase">Ruiz Inmobiliaria</p>
                 <p className="mt-1 text-xs font-medium tracking-wider text-tenue uppercase">Patrimonio en tierra</p>

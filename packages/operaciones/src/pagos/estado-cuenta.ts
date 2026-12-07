@@ -25,7 +25,7 @@ import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { id } from '../catalogo/esquemas'
 import type { Contexto } from '../contexto'
 
-const { ajustes, aplicacionesPago, cargosExtra, clientes, cuentasBancarias, cuotas, desarrollos, lotes, pagos, ventas } = esquema
+const { ajustes, aplicacionesPago, cargosExtra, clientes, cuentasBancarias, cuotas, desarrollos, lotes, pagos, traspasos, ventas } = esquema
 
 export interface PagoConAplicaciones {
   id: number
@@ -460,6 +460,40 @@ export async function cargarEstadosCuentaEnLote(
   return idsUnicos.map((vid) => porVenta.get(vid)).filter((c): c is EstadoCuentaVenta => Boolean(c))
 }
 
+/** Devuelve la marca temporal del último traspaso de la venta hacia `clienteId`, o `null` si es el titular original. */
+export async function obtenerCorteTraspasoCliente(db: Db, ventaId: number, clienteId: number): Promise<Date | null> {
+  const [fila] = await db
+    .select({ createdAt: traspasos.createdAt })
+    .from(traspasos)
+    .where(and(eq(traspasos.ventaId, ventaId), eq(traspasos.clienteNuevoId, clienteId)))
+    .orderBy(desc(traspasos.id))
+    .limit(1)
+  return fila?.createdAt ?? null
+}
+
+/**
+ * Aísla el estado de cuenta para un actor cliente (`F-19`):
+ * - Solo expone sus propios pagos.
+ * - Si la venta fue recibida por traspaso, oculta ajustes creados antes del traspaso y el motivo personal
+ *   del descuento pactado antes del traspaso (conservando el monto económico del descuento).
+ */
+export function aislarEstadoCuentaParaCliente(
+  estado: EstadoCuentaVenta,
+  clienteId: number,
+  corteTraspaso: Date | null,
+): EstadoCuentaVenta {
+  const pagosPropios = estado.pagos.filter((p) => p.clienteId === clienteId)
+  if (!corteTraspaso) return { ...estado, pagos: pagosPropios }
+  const fechaOrigenVenta = estado.venta.formalizadaAt ?? estado.venta.createdAt
+  const ocultarMotivoDescuento = fechaOrigenVenta.getTime() < corteTraspaso.getTime()
+  return {
+    ...estado,
+    venta: ocultarMotivoDescuento ? { ...estado.venta, descuentoMotivo: null } : estado.venta,
+    pagos: pagosPropios,
+    ajustes: estado.ajustes.filter((a) => a.createdAt.getTime() >= corteTraspaso.getTime()),
+  }
+}
+
 /** Consulta el estado de cuenta de una venta aislando titulares del portal y validando alcance en staff. */
 export async function obtenerEstadoCuentaVenta(ctx: Contexto, entrada: unknown): Promise<EstadoCuentaVenta> {
   const ventaId = id.parse(entrada)
@@ -468,7 +502,8 @@ export async function obtenerEstadoCuentaVenta(ctx: Contexto, entrada: unknown):
   if (ctx.actor.tipo === 'cliente') {
     if (estado.venta.clienteId !== ctx.actor.clienteId) throw new ErrorDePermiso('ver_estado_cuenta')
     const clienteId = ctx.actor.clienteId
-    return { ...estado, pagos: estado.pagos.filter((p) => p.clienteId === clienteId) }
+    const corteTraspaso = await obtenerCorteTraspasoCliente(ctx.db, ventaId, clienteId)
+    return aislarEstadoCuentaParaCliente(estado, clienteId, corteTraspaso)
   }
   autorizar(ctx.actor, 'ver_estado_cuenta', { propietarioUsuarioId: estado.venta.vendedorUsuarioId })
   return estado

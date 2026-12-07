@@ -61,7 +61,8 @@ export default async function DisenoPanel({ children }: { children: ReactNode })
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 hidden h-14 items-center justify-between gap-4 border-b border-oscuro-suave bg-oscuro px-8 text-sobre-marca md:flex">
           <BarraContextualAdmin enlaces={enlaces} />
-          <SelloSeguridad texto="Doble factor verificado" className="shrink-0 border-sobre-marca/25 bg-oscuro-suave text-sobre-marca" />
+          {/* En tableta no cabe junto a la barra contextual: se muestra desde lg. */}
+          <SelloSeguridad texto="Doble factor verificado" className="hidden shrink-0 border-sobre-marca/25 bg-oscuro-suave text-sobre-marca lg:inline-flex" />
         </header>
         <main id="contenido-principal" tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8 focus:outline-none">
           <div className="mx-auto max-w-6xl">

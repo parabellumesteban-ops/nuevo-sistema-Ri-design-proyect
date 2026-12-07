@@ -244,15 +244,97 @@ export interface ClienteEnLista {
   vendedorUsuarioId: string | null
 }
 
-const EntradaListar = z.strictObject({ busqueda: opcional(texto(80)) }).default({ busqueda: null })
+const EntradaListar = z
+  .strictObject({
+    busqueda: opcional(texto(80)),
+    vendedorUsuarioId: opcional(texto(120)),
+    soloActivos: z.boolean().optional(),
+    limite: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .default({ busqueda: null, vendedorUsuarioId: null })
 
-/** Con alcance "propios", el filtro va EN LA CONSULTA: lo ajeno ni siquiera sale de la base. */
-export async function listarClientes(ctx: Contexto, entrada?: unknown): Promise<ClienteEnLista[]> {
-  const { busqueda } = EntradaListar.parse(entrada ?? {})
+const EntradaListarClientesPaginado = z.strictObject({
+  busqueda: opcional(texto(80)),
+  vendedorUsuarioId: opcional(texto(120)),
+  soloActivos: z.boolean().optional(),
+  pagina: z.coerce.number().int().min(1).max(10_000).optional(),
+  porPagina: z.coerce.number().int().min(10).max(200).optional(),
+})
+
+export interface ClientesPaginados {
+  clientes: ClienteEnLista[]
+  total: number
+  conCorreo: number
+  conTelefono: number
+  pagina: number
+  porPagina: number
+  totalPaginas: number
+}
+
+/** Lista paginada de clientes con agregados exactos en SQL (`COUNT ... FILTER`, F-18). */
+export async function listarClientesPaginado(ctx: Contexto, entrada?: unknown): Promise<ClientesPaginados> {
+  const f = EntradaListarClientesPaginado.parse(entrada ?? {})
   const alcance = alcanceDe(ctx.actor, 'ver_clientes')
   if (alcance === 'ninguno') throw new ErrorDePermiso('ver_clientes')
 
-  const patron = busqueda ? `%${busqueda.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null
+  const pagina = f.pagina ?? 1
+  const porPagina = f.porPagina ?? 50
+  const offset = (pagina - 1) * porPagina
+  const vendedorEfectivo = alcance === 'propios' ? (idDelActor(ctx.actor) ?? '') : (f.vendedorUsuarioId ?? null)
+  const patron = f.busqueda ? `%${f.busqueda.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null
+  const nombreCompleto = sql<string>`concat_ws(' ', ${clientes.nombre}, ${clientes.apellidoPaterno}, ${clientes.apellidoMaterno})`
+
+  const condicion = and(
+    vendedorEfectivo ? eq(clientes.vendedorUsuarioId, vendedorEfectivo) : undefined,
+    f.soloActivos ? eq(clientes.estado, 'activo') : undefined,
+    patron ? or(sql`${nombreCompleto} ILIKE ${patron}`, sql`${clientes.email} ILIKE ${patron}`, sql`${clientes.telefono} ILIKE ${patron}`) : undefined,
+  )
+
+  const [contFilas, filas] = await Promise.all([
+    ctx.db
+      .select({
+        total: sql<number>`count(*)::int`,
+        conCorreo: sql<number>`count(*) FILTER (WHERE ${clientes.email} IS NOT NULL)::int`,
+        conTelefono: sql<number>`count(*) FILTER (WHERE ${clientes.telefono} IS NOT NULL)::int`,
+      })
+      .from(clientes)
+      .where(condicion),
+    ctx.db
+      .select({
+        id: clientes.id,
+        nombreCompleto,
+        telefono: clientes.telefono,
+        email: clientes.email,
+        estado: clientes.estado,
+        vendedorUsuarioId: clientes.vendedorUsuarioId,
+      })
+      .from(clientes)
+      .where(condicion)
+      .orderBy(asc(clientes.apellidoPaterno), asc(clientes.apellidoMaterno), asc(clientes.nombre))
+      .limit(porPagina)
+      .offset(offset),
+  ])
+
+  const total = Number(contFilas[0]?.total ?? 0)
+  return {
+    clientes: filas,
+    total,
+    conCorreo: Number(contFilas[0]?.conCorreo ?? 0),
+    conTelefono: Number(contFilas[0]?.conTelefono ?? 0),
+    pagina,
+    porPagina,
+    totalPaginas: Math.max(1, Math.ceil(total / porPagina)),
+  }
+}
+
+/** Con alcance "propios", el filtro va EN LA CONSULTA: lo ajeno ni siquiera sale de la base. */
+export async function listarClientes(ctx: Contexto, entrada?: unknown): Promise<ClienteEnLista[]> {
+  const f = EntradaListar.parse(entrada ?? {})
+  const alcance = alcanceDe(ctx.actor, 'ver_clientes')
+  if (alcance === 'ninguno') throw new ErrorDePermiso('ver_clientes')
+
+  const vendedorEfectivo = alcance === 'propios' ? (idDelActor(ctx.actor) ?? '') : (f.vendedorUsuarioId ?? null)
+  const patron = f.busqueda ? `%${f.busqueda.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null
   const nombreCompleto = sql<string>`concat_ws(' ', ${clientes.nombre}, ${clientes.apellidoPaterno}, ${clientes.apellidoMaterno})`
   return ctx.db
     .select({
@@ -266,12 +348,13 @@ export async function listarClientes(ctx: Contexto, entrada?: unknown): Promise<
     .from(clientes)
     .where(
       and(
-        alcance === 'propios' ? eq(clientes.vendedorUsuarioId, idDelActor(ctx.actor) ?? '') : undefined,
+        vendedorEfectivo ? eq(clientes.vendedorUsuarioId, vendedorEfectivo) : undefined,
+        f.soloActivos ? eq(clientes.estado, 'activo') : undefined,
         patron ? or(sql`${nombreCompleto} ILIKE ${patron}`, sql`${clientes.email} ILIKE ${patron}`, sql`${clientes.telefono} ILIKE ${patron}`) : undefined,
       ),
     )
     .orderBy(asc(clientes.apellidoPaterno), asc(clientes.apellidoMaterno), asc(clientes.nombre))
-    .limit(200)
+    .limit(f.limite ?? 200)
 }
 
 export interface DatosSensibles {

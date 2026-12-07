@@ -6,7 +6,14 @@
  * congeladas al centavo, conversión directa a apartado y descarte controlado.
  */
 
-import { convertirCotizacionEnApartado, crearCotizacion, descartarCotizacion, extenderVigenciaCotizacion } from '@ruiz/operaciones'
+import {
+  type LoteCotizadorResumen,
+  convertirCotizacionEnApartado,
+  crearCotizacion,
+  descartarCotizacion,
+  extenderVigenciaCotizacion,
+  listarLotesDisponiblesCotizador,
+} from '@ruiz/operaciones'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import type { EstadoForm } from '@/componentes/formulario-accion'
@@ -77,4 +84,12 @@ export async function extenderVigenciaCotizacionAccion(form: FormData): Promise<
   if (!r.ok) return r
   revalidatePath('/cotizador')
   return { ok: true, mensaje: `Vigencia de cotización #${r.datos.id} extendida.` }
+}
+
+/** Carga en servidor todos los lotes disponibles del desarrollo elegido para el cotizador (`F-18`). */
+export async function cargarLotesDisponiblesDesarrolloAccion(desarrolloId: number): Promise<LoteCotizadorResumen[]> {
+  const c = await ctx()
+  const r = await ejecutar(() => listarLotesDisponiblesCotizador(c, { desarrolloId }))
+  if (!r.ok) return []
+  return r.datos
 }

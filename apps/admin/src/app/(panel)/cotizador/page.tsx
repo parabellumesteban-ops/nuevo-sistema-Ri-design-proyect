@@ -7,7 +7,7 @@
 
 import { alcanceDe, puede } from '@ruiz/auth'
 import { formatearMxn, hoyMx } from '@ruiz/dominio'
-import { listarDesarrollos, listarLotesGlobal, obtenerCarteraVendedor } from '@ruiz/operaciones'
+import { listarDesarrollos, listarLotesDisponiblesCotizador, obtenerCarteraVendedor } from '@ruiz/operaciones'
 import { Boton, Campo, EncabezadoSeccion, Entrada, Insignia, Tarjeta } from '@ruiz/ui'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -36,9 +36,9 @@ export default async function PaginaCotizador({
   const ctx = await contextoDe(actor)
   const soloCarteraPropia = alcanceDe(actor, 'gestionar_cotizaciones') === 'propios'
 
-  const [desarrollos, inventario, cartera] = await Promise.all([
+  const [desarrollos, lotesDisponibles, cartera] = await Promise.all([
     listarDesarrollos(ctx),
-    listarLotesGlobal(ctx, { estado: 'disponible' }),
+    listarLotesDisponiblesCotizador(ctx),
     obtenerCarteraVendedor(ctx, { busqueda: busqueda || undefined }),
   ])
 
@@ -51,17 +51,6 @@ export default async function PaginaCotizador({
       montoApartadoCentavos: d.montoApartadoCentavos,
       engancheMinimoCentavos: d.engancheMinimoCentavos,
     }))
-
-  const lotesDisponibles = inventario.lotes.map((l) => ({
-    id: l.id,
-    desarrolloId: l.desarrolloId,
-    clave: l.clave,
-    manzana: l.manzana,
-    numero: l.numero,
-    superficieM2: l.superficieM2,
-    precioM2Centavos: l.precioM2Centavos,
-    precioCentavos: l.precioCentavos,
-  }))
 
   return (
     <div className="grid gap-6">

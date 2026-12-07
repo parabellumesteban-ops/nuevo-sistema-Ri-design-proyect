@@ -498,6 +498,69 @@ export async function listarLotesGlobal(ctx: Contexto, filtro?: unknown): Promis
   return { lotes: normalizados, totalMostrados: normalizados.length }
 }
 
+export interface LoteCotizadorResumen {
+  id: number
+  desarrolloId: number
+  clave: string
+  manzana: string
+  numero: string
+  superficieM2: string
+  precioM2Centavos: number
+  precioCentavos: number
+}
+
+const FiltroLotesCotizador = z.strictObject({
+  desarrolloId: opcional(id),
+})
+
+/**
+ * Carga los lotes efectivamente disponibles de desarrollos activos para el cotizador (`F-18`)
+ * sin el tope de 150 filas de la vista global y sin ejecutar consultas de saldo por lote.
+ */
+export async function listarLotesDisponiblesCotizador(ctx: Contexto, filtro?: unknown): Promise<LoteCotizadorResumen[]> {
+  const f = FiltroLotesCotizador.parse(filtro ?? {})
+  autorizar(ctx.actor, 'ver_lotes')
+
+  const base = ctx.db
+    .select({
+      id: lotes.id,
+      desarrolloId: lotes.desarrolloId,
+      clave: lotes.clave,
+      manzana: lotes.manzana,
+      numero: lotes.numero,
+      superficieM2: lotes.superficieM2,
+      precioM2Centavos: lotes.precioM2Centavos,
+      precioCentavos: lotes.precioCentavos,
+      estado: lotes.estado,
+      bloqueadoHasta: lotes.bloqueadoHasta,
+    })
+    .from(lotes)
+    .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+    .where(
+      and(
+        eq(desarrollos.estado, 'activo'),
+        eq(lotes.estado, 'disponible'),
+        f.desarrolloId ? eq(lotes.desarrolloId, f.desarrolloId) : undefined,
+      ),
+    )
+    .orderBy(asc(desarrollos.nombre), asc(sql`length(${lotes.manzana})`), asc(lotes.manzana), asc(sql`length(${lotes.numero})`), asc(lotes.numero))
+
+  const filas = f.desarrolloId ? await base : await base.limit(5000)
+
+  return filas
+    .filter((row) => estadoEfectivoLote({ estado: row.estado, bloqueadoHasta: row.bloqueadoHasta }, ctx.ahora) === 'disponible')
+    .map((row) => ({
+      id: row.id,
+      desarrolloId: row.desarrolloId,
+      clave: row.clave,
+      manzana: row.manzana,
+      numero: row.numero,
+      superficieM2: row.superficieM2,
+      precioM2Centavos: row.precioM2Centavos,
+      precioCentavos: row.precioCentavos,
+    }))
+}
+
 const EntradaAjustePreciosMasivo = z.strictObject({
   desarrolloId: id,
   manzana: opcional(texto(30)),

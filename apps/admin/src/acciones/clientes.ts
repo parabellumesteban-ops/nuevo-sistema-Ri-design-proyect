@@ -15,6 +15,7 @@ import {
   guardarBeneficiarios,
   infra,
   invitarClientesEnLote,
+  listarClientes,
   logger,
   subirDocumento,
   verDatosSensibles,
@@ -153,4 +154,25 @@ export async function subirDocumentoAccion(form: FormData): Promise<EstadoForm> 
   if (!r.ok) return r
   revalidatePath('/', 'layout')
   return { ok: true, mensaje: 'Documento subido y verificado correctamente.' }
+}
+
+export interface ClienteSelector {
+  id: number
+  nombreCompleto: string
+  telefono: string | null
+  email: string | null
+}
+
+/** Busca clientes activos en PostgreSQL para selectores con búsqueda remota (`F-18`). */
+export async function buscarClientesSelectorAccion(busqueda: string): Promise<ClienteSelector[]> {
+  const c = await ctx()
+  const q = busqueda.trim().slice(0, 80)
+  const r = await ejecutar(() => listarClientes(c, { busqueda: q || null, soloActivos: true, limite: 50 }))
+  if (!r.ok) return []
+  return r.datos.map((cli) => ({
+    id: cli.id,
+    nombreCompleto: cli.nombreCompleto,
+    telefono: cli.telefono,
+    email: cli.email,
+  }))
 }

@@ -1,4 +1,4 @@
-import { IconoFlecha, LogotipoRuiz } from '@ruiz/ui'
+import { IconoFlecha, IsotipoRuiz, LogotipoRuiz } from '@ruiz/ui'
 import Link from 'next/link'
 import { actorCliente } from '@/servidor/auth'
 import { CabeceraPortalCliente, type EnlaceNavPortal, EnlacePerfilPortal, NavPortal } from './nav-portal'
@@ -46,8 +46,10 @@ export async function EncabezadoPortal() {
   return (
     <CabeceraPortalCliente>
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6">
-        <Link href="/" className="shrink-0 transition-opacity hover:opacity-85">
-          <LogotipoRuiz subtitulo="Patrimonio inmobiliario" claro />
+        <Link href="/" aria-label="Ruiz Inmobiliaria, ir al inicio" className="shrink-0 transition-opacity hover:opacity-85">
+          {/* En celular solo el monograma: con el nombre completo el botón de sesión se salía de la pantalla. */}
+          <IsotipoRuiz claro className="sm:hidden" />
+          <LogotipoRuiz subtitulo="Patrimonio inmobiliario" claro className="hidden sm:inline-flex" />
         </Link>
 
         <div className="flex items-center gap-3 lg:min-w-0 lg:flex-1 lg:justify-center">
@@ -63,10 +65,10 @@ export async function EncabezadoPortal() {
           ) : (
             <Link
               href="/login"
-              className="boton-animado inline-flex items-center gap-1.5 border border-sobre-marca/50 px-4 py-1.5 text-xs font-medium tracking-wider text-sobre-marca uppercase hover:border-acento hover:bg-acento hover:text-oscuro"
+              className="boton-animado inline-flex items-center gap-1.5 rounded-control bg-acento px-4 py-2 text-xs font-semibold tracking-wide text-oscuro hover:bg-sobre-marca"
             >
               <span>Iniciar sesión</span>
-              <IconoFlecha className="size-3.5" />
+              <IconoFlecha className="hidden size-3.5 sm:block" />
             </Link>
           )}
         </div>

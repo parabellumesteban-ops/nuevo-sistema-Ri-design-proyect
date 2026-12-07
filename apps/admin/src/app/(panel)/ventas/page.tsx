@@ -1,17 +1,42 @@
 import { formatearMxn } from '@ruiz/dominio'
-import { listarVentas } from '@ruiz/operaciones'
-import { EncabezadoSeccion, Insignia, Tarjeta } from '@ruiz/ui'
+import { listarVentasPaginado } from '@ruiz/operaciones'
+import { Boton, EncabezadoSeccion, Entrada, Insignia, Seleccion, Tarjeta } from '@ruiz/ui'
 import Link from 'next/link'
 import { contextoDe, requerirStaff } from '@/servidor/auth'
 import { oNoEncontrado } from '@/servidor/paginas'
 import { ETIQUETA_ESTADO_VENTA } from './etiquetas'
 
-export default async function PaginaVentas() {
+const ESTADOS_VENTA_VALIDOS = new Set(['apartada', 'en_enganche', 'activa', 'liquidada', 'cancelada'])
+
+export default async function PaginaVentas({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; estado?: string; pagina?: string }>
+}) {
   const { actor } = await requerirStaff()
-  const ventas = await oNoEncontrado(async () => listarVentas(await contextoDe(actor)))
-  const apartadasOEnganche = ventas.filter((v) => v.estado === 'apartada' || v.estado === 'en_enganche').length
-  const activas = ventas.filter((v) => v.estado === 'activa').length
-  const liquidadas = ventas.filter((v) => v.estado === 'liquidada').length
+  const sp = await searchParams
+  const busqueda = (sp.q ?? '').trim().slice(0, 120)
+  const estado = sp.estado && ESTADOS_VENTA_VALIDOS.has(sp.estado) ? sp.estado : ''
+  const pagina = sp.pagina && /^\d+$/.test(sp.pagina) ? Math.max(1, Number(sp.pagina)) : 1
+
+  const resultado = await oNoEncontrado(async () =>
+    listarVentasPaginado(await contextoDe(actor), {
+      busqueda: busqueda || undefined,
+      estado: estado || undefined,
+      pagina,
+      porPagina: 50,
+    }),
+  )
+  const { ventas, contadores, totalFiltrado, pagina: paginaActual, totalPaginas } = resultado
+
+  const urlPagina = (p: number) => {
+    const qs = new URLSearchParams()
+    if (busqueda) qs.set('q', busqueda)
+    if (estado) qs.set('estado', estado)
+    if (p > 1) qs.set('pagina', String(p))
+    const str = qs.toString()
+    return str ? `/ventas?${str}` : '/ventas'
+  }
 
   return (
     <div className="grid gap-6">
@@ -24,21 +49,64 @@ export default async function PaginaVentas() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Tarjeta interactiva className="animar-entrada escalon-1 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Total operaciones</p>
-          <p className="cifra mt-1.5 text-2xl font-bold">{ventas.length}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold">{contadores.total}</p>
         </Tarjeta>
         <Tarjeta interactiva className="animar-entrada escalon-2 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Apartadas / En enganche</p>
-          <p className="cifra mt-1.5 text-2xl font-bold text-aviso">{apartadasOEnganche}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold text-aviso">{contadores.apartadasOEnganche}</p>
         </Tarjeta>
         <Tarjeta interactiva className="animar-entrada escalon-3 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Activas</p>
-          <p className="cifra mt-1.5 text-2xl font-bold text-botanico">{activas}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold text-botanico">{contadores.activas}</p>
         </Tarjeta>
         <Tarjeta interactiva className="animar-entrada escalon-4 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Liquidadas</p>
-          <p className="cifra mt-1.5 text-2xl font-bold text-exito">{liquidadas}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold text-exito">{contadores.liquidadas}</p>
         </Tarjeta>
       </div>
+
+      <form className="flex flex-wrap items-center gap-2" role="search">
+        <Entrada name="q" defaultValue={busqueda} placeholder="Buscar por #venta, cliente, lote o desarrollo" aria-label="Buscar ventas" maxLength={120} className="min-w-60 flex-1" />
+        <Seleccion name="estado" defaultValue={estado} aria-label="Filtrar por estado" className="w-auto">
+          <option value="">Todos los estados</option>
+          <option value="apartada">Apartada</option>
+          <option value="en_enganche">En enganche</option>
+          <option value="activa">Activa</option>
+          <option value="liquidada">Liquidada</option>
+          <option value="cancelada">Cancelada</option>
+        </Seleccion>
+        <Boton type="submit" variante="secundario">
+          Filtrar
+        </Boton>
+        {busqueda || estado ? (
+          <Link href="/ventas" className="inline-flex h-10 items-center rounded-control border border-borde px-3 text-xs font-medium text-tenue hover:text-texto">
+            Limpiar
+          </Link>
+        ) : null}
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-tenue">
+        <p>
+          Mostrando <strong className="text-texto">{ventas.length}</strong> de <strong className="text-texto">{totalFiltrado}</strong>{' '}
+          {totalFiltrado === 1 ? 'operación' : 'operaciones'}
+          {totalPaginas > 1 ? ` · Página ${paginaActual} de ${totalPaginas}` : ''}
+        </p>
+        {totalPaginas > 1 ? (
+          <div className="flex items-center gap-2">
+            {paginaActual > 1 ? (
+              <Link href={urlPagina(paginaActual - 1)} className="rounded-control border border-borde px-2.5 py-1 font-medium text-texto hover:bg-fondo">
+                ← Anterior
+              </Link>
+            ) : null}
+            {paginaActual < totalPaginas ? (
+              <Link href={urlPagina(paginaActual + 1)} className="rounded-control border border-borde px-2.5 py-1 font-medium text-texto hover:bg-fondo">
+                Siguiente →
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
       <Tarjeta className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-borde bg-superficie-tenue/70 text-xs text-tenue uppercase">
