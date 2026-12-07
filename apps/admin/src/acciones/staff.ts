@@ -38,30 +38,58 @@ export async function darDeAltaStaffAccion(_previo: EstadoAlta, form: FormData):
   return { alta: { email: String(form.get('email')).toLowerCase(), passwordInicial: r.datos.passwordInicial } }
 }
 
-export async function desactivarStaffAccion(form: FormData): Promise<void> {
+export async function desactivarStaffAccion(form: FormData): Promise<EstadoForm> {
   const { actor } = await requerirStaff()
-  await ejecutar(async () => desactivarStaff(await contextoDe(actor), { usuarioId: form.get('usuarioId') }))
-  revalidatePath('/usuarios')
-}
-
-export async function restablecer2faStaffAccion(form: FormData): Promise<void> {
-  const { actor } = await requerirStaff()
-  await ejecutar(async () => restablecer2faStaff(await contextoDe(actor), { usuarioId: form.get('usuarioId') }))
-  revalidatePath('/usuarios')
-}
-
-export async function reactivarStaffAccion(form: FormData): Promise<void> {
-  const { actor } = await requerirStaff()
-  await ejecutar(async () =>
-    asignarRolStaff(await contextoDe(actor), { usuarioId: form.get('usuarioId'), rol: form.get('rol') }),
+  const r = await ejecutar(async () =>
+    desactivarStaff(await contextoDe(actor), {
+      usuarioId: form.get('usuarioId'),
+      motivo: form.get('motivo'),
+      exigirMotivo: true,
+    }),
   )
+  if (!r.ok) return r
   revalidatePath('/usuarios')
+  return { ok: true, mensaje: 'Usuario desactivado y sesiones revocadas.' }
+}
+
+export async function restablecer2faStaffAccion(form: FormData): Promise<EstadoForm> {
+  const { actor } = await requerirStaff()
+  const r = await ejecutar(async () =>
+    restablecer2faStaff(await contextoDe(actor), {
+      usuarioId: form.get('usuarioId'),
+      motivo: form.get('motivo'),
+      exigirMotivo: true,
+    }),
+  )
+  if (!r.ok) return r
+  revalidatePath('/usuarios')
+  return { ok: true, mensaje: '2FA restablecido y sesiones revocadas.' }
+}
+
+export async function reactivarStaffAccion(form: FormData): Promise<EstadoForm> {
+  const { actor } = await requerirStaff()
+  const r = await ejecutar(async () =>
+    asignarRolStaff(await contextoDe(actor), {
+      usuarioId: form.get('usuarioId'),
+      rol: form.get('rol'),
+      motivo: form.get('motivo'),
+      exigirMotivo: true,
+    }),
+  )
+  if (!r.ok) return r
+  revalidatePath('/usuarios')
+  return { ok: true, mensaje: 'Usuario reactivado.' }
 }
 
 export async function cambiarRolStaffAccion(form: FormData): Promise<EstadoForm> {
   const { actor } = await requerirStaff()
   const r = await ejecutar(async () =>
-    asignarRolStaff(await contextoDe(actor), { usuarioId: form.get('usuarioId'), rol: form.get('rol') }),
+    asignarRolStaff(await contextoDe(actor), {
+      usuarioId: form.get('usuarioId'),
+      rol: form.get('rol'),
+      motivo: form.get('motivo'),
+      exigirMotivo: true,
+    }),
   )
   if (!r.ok) return r
   revalidatePath('/usuarios')

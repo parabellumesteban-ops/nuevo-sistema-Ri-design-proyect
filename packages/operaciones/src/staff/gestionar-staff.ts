@@ -10,14 +10,30 @@ import { type Db, type Tx, esquema } from '@ruiz/db'
 import { ErrorDeNegocio } from '@ruiz/dominio'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { opcional, texto } from '../catalogo/esquemas'
 import { type Contexto, idDelActor } from '../contexto'
 import { exigirDentroDeLimite } from '../infra/limites'
 import { enTransaccion, registrarBitacora } from '../transaccion'
 
 const { cuentas, dosFactores, perfilesStaff, sesiones, usuarios } = esquema
 
-const EntradaAsignarRol = z.object({ usuarioId: z.string().min(1).max(64), rol: z.enum(ROLES_STAFF) })
-const EntradaDesactivar = z.object({ usuarioId: z.string().min(1).max(64) })
+const EntradaAsignarRol = z.object({
+  usuarioId: z.string().min(1).max(64),
+  rol: z.enum(ROLES_STAFF),
+  motivo: opcional(texto(300)),
+  exigirMotivo: z.boolean().default(false),
+})
+const EntradaDesactivar = z.object({
+  usuarioId: z.string().min(1).max(64),
+  motivo: opcional(texto(300)),
+  exigirMotivo: z.boolean().default(false),
+})
+
+function validarMotivoStaffSiAplica(exigirMotivo: boolean, motivo: string | null | undefined): void {
+  if (exigirMotivo && (!motivo || motivo.trim().length < 5)) {
+    throw new ErrorDeNegocio('motivo_requerido', 'Captura el motivo de la acción (mínimo 5 caracteres).')
+  }
+}
 
 export type PerfilStaff = typeof perfilesStaff.$inferSelect
 
@@ -28,6 +44,7 @@ export type PerfilStaff = typeof perfilesStaff.$inferSelect
 export async function asignarRolStaff(ctx: Contexto, entrada: unknown): Promise<PerfilStaff> {
   const datos = EntradaAsignarRol.parse(entrada)
   autorizar(ctx.actor, 'administrar_usuarios')
+  validarMotivoStaffSiAplica(datos.exigirMotivo, datos.motivo)
 
   return enTransaccion(ctx, async (tx) => {
     const admins = await bloquearAdminsActivos(tx)
@@ -41,6 +58,14 @@ export async function asignarRolStaff(ctx: Contexto, entrada: unknown): Promise<
         .insert(perfilesStaff)
         .values({ usuarioId: datos.usuarioId, rol: datos.rol, createdBy: idDelActor(ctx.actor), createdAt: ctx.ahora, updatedAt: ctx.ahora })
         .returning()
+      if (datos.motivo) {
+        await registrarBitacora(tx, ctx, {
+          accion: 'asignar_rol_staff',
+          tabla: 'perfiles_staff',
+          registroId: creado!.id,
+          detalle: { usuarioId: datos.usuarioId, rol: datos.rol, motivo: datos.motivo },
+        })
+      }
       return creado!
     }
 
@@ -49,12 +74,26 @@ export async function asignarRolStaff(ctx: Contexto, entrada: unknown): Promise<
     const dejaDeSerAdmin = actual.activo && actual.rol === 'admin' && datos.rol !== 'admin'
     if (dejaDeSerAdmin) exigirOtroAdmin(admins, datos.usuarioId)
 
+    const esReactivacion = !actual.activo
     const [actualizado] = await tx
       .update(perfilesStaff)
       .set({ rol: datos.rol, activo: true, desactivadoAt: null, desactivadoPor: null, updatedAt: ctx.ahora })
       .where(eq(perfilesStaff.id, actual.id))
       .returning()
     await tx.delete(sesiones).where(eq(sesiones.userId, datos.usuarioId))
+    if (datos.motivo) {
+      await registrarBitacora(tx, ctx, {
+        accion: esReactivacion ? 'reactivar_staff' : 'asignar_rol_staff',
+        tabla: 'perfiles_staff',
+        registroId: actualizado!.id,
+        detalle: {
+          usuarioId: datos.usuarioId,
+          rolAnterior: actual.rol,
+          rolNuevo: datos.rol,
+          motivo: datos.motivo,
+        },
+      })
+    }
     return actualizado!
   })
 }
@@ -63,6 +102,7 @@ export async function asignarRolStaff(ctx: Contexto, entrada: unknown): Promise<
 export async function desactivarStaff(ctx: Contexto, entrada: unknown): Promise<PerfilStaff> {
   const datos = EntradaDesactivar.parse(entrada)
   autorizar(ctx.actor, 'administrar_usuarios')
+  validarMotivoStaffSiAplica(datos.exigirMotivo, datos.motivo)
 
   return enTransaccion(ctx, async (tx) => {
     const admins = await bloquearAdminsActivos(tx)
@@ -77,6 +117,12 @@ export async function desactivarStaff(ctx: Contexto, entrada: unknown): Promise<
       .where(eq(perfilesStaff.id, actual.id))
       .returning()
     await tx.delete(sesiones).where(eq(sesiones.userId, datos.usuarioId))
+    await registrarBitacora(tx, ctx, {
+      accion: 'desactivar_staff',
+      tabla: 'perfiles_staff',
+      registroId: actualizado!.id,
+      detalle: { usuarioId: datos.usuarioId, ...(datos.motivo ? { motivo: datos.motivo } : {}) },
+    })
     return actualizado!
   })
 }
@@ -105,6 +151,7 @@ function exigirOtroAdmin(adminsActivos: string[], usuarioId: string): void {
 export async function restablecer2faStaff(ctx: Contexto, entrada: unknown): Promise<void> {
   const datos = EntradaDesactivar.parse(entrada)
   autorizar(ctx.actor, 'administrar_usuarios')
+  validarMotivoStaffSiAplica(datos.exigirMotivo, datos.motivo)
   if (idDelActor(ctx.actor) === datos.usuarioId) {
     throw new ErrorDeNegocio('auto_reset_2fa', 'No puedes restablecer tu propio segundo factor desde aquí.')
   }
@@ -116,7 +163,12 @@ export async function restablecer2faStaff(ctx: Contexto, entrada: unknown): Prom
     await tx.delete(dosFactores).where(eq(dosFactores.userId, datos.usuarioId))
     await tx.update(usuarios).set({ twoFactorEnabled: false, updatedAt: ctx.ahora }).where(eq(usuarios.id, datos.usuarioId))
     await tx.delete(sesiones).where(eq(sesiones.userId, datos.usuarioId))
-    await registrarBitacora(tx, ctx, { accion: 'restablecer_2fa', tabla: 'perfiles_staff', registroId: perfil.id, detalle: { usuarioId: datos.usuarioId } })
+    await registrarBitacora(tx, ctx, {
+      accion: 'restablecer_2fa',
+      tabla: 'perfiles_staff',
+      registroId: perfil.id,
+      detalle: { usuarioId: datos.usuarioId, ...(datos.motivo ? { motivo: datos.motivo } : {}) },
+    })
   })
 }
 

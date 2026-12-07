@@ -12,6 +12,7 @@ import {
   type EstadoVenta,
   type FechaISO,
   type PlanDeVenta,
+  calcularHashTerminosFormalizacion,
   calcularPlanDeVenta,
   esFechaISO,
   estadoEfectivoLote,
@@ -188,11 +189,16 @@ const EntradaFormalizar = z.strictObject({
   descuentoMotivo: opcional(texto(200)),
   /** `true` = solo calcula y devuelve el plan; no escribe nada. */
   soloVistaPrevia: z.boolean().default(false),
+  /** M-38: huella de los términos previsualizados que el operador confirmó. */
+  hashTerminosPrevisualizados: opcional(texto(64)),
+  /** M-38: cuando es `true`, obliga a que `hashTerminosPrevisualizados` coincida con los términos actuales. */
+  exigirHashVistaPrevia: z.boolean().default(false),
 })
 
 export interface ResultadoFormalizar {
   plan: PlanDeVenta
   engancheVenceFecha: FechaISO
+  hashTerminos: string
   /** `null` en vista previa. */
   venta: Venta | null
 }
@@ -242,7 +248,31 @@ export async function formalizarVenta(ctx: Contexto, entrada: unknown): Promise<
       tasaInteres: 0,
     })
     const engancheVenceFecha = sumarDias(hoy, desarrollo!.diasEnganche)
-    if (datos.soloVistaPrevia) return { plan, engancheVenceFecha, venta: null }
+    const fechaContratoEfectiva = datos.fechaContrato ?? hoy
+    const hashTerminos = calcularHashTerminosFormalizacion({
+      ventaId: venta.id,
+      precioCentavos: plan.precio,
+      descuentoCentavos: descuento,
+      engancheRestanteCentavos: plan.engancheRestante,
+      apartadoCentavos: venta.apartadoCentavos,
+      plazoMeses: datos.plazoMeses,
+      fechaPrimeraCuota: datos.fechaPrimeraCuota,
+      fechaContrato: fechaContratoEfectiva,
+    })
+    if (datos.soloVistaPrevia) return { plan, engancheVenceFecha, hashTerminos, venta: null }
+
+    if (datos.exigirHashVistaPrevia && !datos.hashTerminosPrevisualizados) {
+      throw new ErrorDeNegocio(
+        'vista_previa_requerida',
+        'Calcula y revisa la vista previa del plan antes de formalizar la venta.',
+      )
+    }
+    if (datos.hashTerminosPrevisualizados && datos.hashTerminosPrevisualizados !== hashTerminos) {
+      throw new ErrorDeNegocio(
+        'terminos_modificados_tras_vista_previa',
+        'Los términos cambiaron respecto a la vista previa calculada. Revisa nuevamente el plan y vuelve a confirmar.',
+      )
+    }
 
     const politicaSnapshot = await resolverPoliticaFinancieraVigente(ctx.db, desarrollo!.id)
 
@@ -283,7 +313,7 @@ export async function formalizarVenta(ctx: Contexto, entrada: unknown): Promise<
     validarTransicionLote(lote!.estado, 'vendido')
     await tx.update(lotes).set({ estado: 'vendido', updatedAt: ctx.ahora }).where(eq(lotes.id, lote!.id))
     const nuevoEstado = await actualizarEstadoVentaPorPagos(tx, ctx, venta.id)
-    return { plan, engancheVenceFecha, venta: { ...actualizada!, estado: nuevoEstado } }
+    return { plan, engancheVenceFecha, hashTerminos, venta: { ...actualizada!, estado: nuevoEstado } }
   })
 }
 
@@ -580,11 +610,11 @@ function construirCondicionesVentas(
     filtro.estado ? eq(ventas.estado, filtro.estado) : undefined,
     patron
       ? or(
-          folioNumerico !== null && Number.isSafeInteger(folioNumerico) ? eq(ventas.id, folioNumerico) : undefined,
-          sql`${nombreCliente} ILIKE ${patron}`,
-          ilike(lotes.clave, patron),
-          ilike(desarrollos.nombre, patron),
-        )
+        folioNumerico !== null && Number.isSafeInteger(folioNumerico) ? eq(ventas.id, folioNumerico) : undefined,
+        sql`${nombreCliente} ILIKE ${patron}`,
+        ilike(lotes.clave, patron),
+        ilike(desarrollos.nombre, patron),
+      )
       : undefined,
   )
   return { condicionAlcance, condicionFiltros }

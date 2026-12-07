@@ -38,17 +38,31 @@ export async function crearYApartarLoteAccion(form: FormData): Promise<EstadoFor
 }
 
 export interface EstadoFormalizar extends EstadoForm {
-  vistaPrevia?: { plan: PlanDeVenta; engancheVenceFecha: string }
+  vistaPrevia?: { plan: PlanDeVenta; engancheVenceFecha: string; hashTerminos: string }
 }
 
 export async function formalizarVentaAccion(form: FormData): Promise<EstadoFormalizar> {
   const c = await ctx()
   const { confirmar, ...entrada } = campos(form)
   const soloVistaPrevia = confirmar !== 'si'
-  const r = await ejecutar(() => formalizarVenta(c, { ...entrada, soloVistaPrevia }))
+  const r = await ejecutar(() =>
+    formalizarVenta(c, {
+      ...entrada,
+      soloVistaPrevia,
+      exigirHashVistaPrevia: !soloVistaPrevia,
+    }),
+  )
   if (!r.ok) return r
   if (soloVistaPrevia) {
-    return { ok: true, mensaje: 'Revisa el plan. Para formalizar, marca la casilla de confirmación y vuelve a enviar.', vistaPrevia: { plan: r.datos.plan, engancheVenceFecha: r.datos.engancheVenceFecha } }
+    return {
+      ok: true,
+      mensaje: 'Revisa el plan. Para formalizar, marca la casilla de confirmación y vuelve a enviar.',
+      vistaPrevia: {
+        plan: r.datos.plan,
+        engancheVenceFecha: r.datos.engancheVenceFecha,
+        hashTerminos: r.datos.hashTerminos,
+      },
+    }
   }
   revalidatePath('/', 'layout')
   return { ok: true, mensaje: 'Venta formalizada. El plan de pagos quedó generado.' }

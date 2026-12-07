@@ -64,3 +64,108 @@ export function calcularPlanDeVenta(t: TerminosVenta): PlanDeVenta {
     mensualidades: generarMensualidades(saldoFinanciado, t.plazoMeses, t.fechaPrimeraCuota),
   }
 }
+
+function fnv1a32Hex(texto: string, semilla: number): string {
+  let hash = semilla >>> 0
+  for (let i = 0; i < texto.length; i++) {
+    hash ^= texto.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).toUpperCase().padStart(8, '0')
+}
+
+export interface TerminosParaHashFormalizacion {
+  ventaId: number
+  precioCentavos: Centavos
+  descuentoCentavos: Centavos
+  engancheRestanteCentavos: Centavos
+  apartadoCentavos: Centavos
+  plazoMeses: number
+  fechaPrimeraCuota: FechaISO
+  fechaContrato: FechaISO
+}
+
+/**
+ * Huella determinista de los términos exactos previsualizados antes de formalizar una venta (`M-38`).
+ * Funciona de forma idéntica en servidor y navegador sin dependencias de Node.
+ */
+export function calcularHashTerminosFormalizacion(p: TerminosParaHashFormalizacion): string {
+  const canon = `v1|${p.ventaId}|${p.precioCentavos}|${p.descuentoCentavos}|${p.engancheRestanteCentavos}|${p.apartadoCentavos}|${p.plazoMeses}|${p.fechaPrimeraCuota}|${p.fechaContrato}`
+  return `${fnv1a32Hex(canon, 0x811c9dc5)}${fnv1a32Hex(`${canon}#ruiz`, 0x050c5d1f)}`
+}
+
+export interface FilaSimulacionDirecta {
+  mes: number
+  cuotaCentavos: Centavos
+  capitalCentavos: Centavos
+  interesCentavos: Centavos
+  saldoCentavos: Centavos
+}
+
+export interface ResultadoSimulacionDirectaPortal {
+  engancheTotalCentavos: Centavos
+  apartadoAplicadoCentavos: Centavos
+  complementoEngancheCentavos: Centavos
+  saldoFinanciadoCentavos: Centavos
+  mensualidadBaseCentavos: Centavos
+  ultimaMensualidadCentavos: Centavos
+  totalInteresCentavos: Centavos
+  desembolsoTotalCentavos: Centavos
+  filas: FilaSimulacionDirecta[]
+}
+
+/**
+ * Proyección directa a 0 % sin interés para el simulador público del Portal (`M-41` / decisión `D8`),
+ * delegando en `calcularPlanDeVenta` como fuente única de verdad financiera.
+ */
+export function simularPlanDirectoPortal(p: {
+  precioCentavos: Centavos
+  apartadoCentavos: Centavos
+  engancheMinimoCentavos?: Centavos
+  pctEnganche: number
+  plazoMeses: number
+  acreditarApartado: boolean
+}): ResultadoSimulacionDirectaPortal {
+  const precio = Math.max(10_000, Math.round(p.precioCentavos))
+  const apartadoBase = Math.max(0, Math.min(precio - 100, Math.round(p.apartadoCentavos)))
+  const engancheMinBase = Math.max(apartadoBase, Math.min(precio - 100, Math.round(p.engancheMinimoCentavos ?? apartadoBase)))
+  const engancheDeseado = Math.round((precio * Math.max(0, Math.min(95, p.pctEnganche))) / 100)
+  const engancheTotal = Math.min(precio - 100, Math.max(engancheMinBase, engancheDeseado))
+  const apartadoAplicado = p.acreditarApartado ? Math.min(apartadoBase, engancheTotal) : 0
+  const plazoSeguro = Math.max(1, Math.min(PLAZO_MAXIMO_MESES, Math.round(p.plazoMeses)))
+
+  const plan = calcularPlanDeVenta({
+    precioLista: precio,
+    descuento: 0,
+    enganche: engancheTotal,
+    apartado: apartadoAplicado,
+    engancheMinimo: Math.min(engancheMinBase, engancheTotal),
+    plazoMeses: plazoSeguro,
+    fechaPrimeraCuota: '2027-01-01' as FechaISO,
+    tasaInteres: 0,
+  })
+
+  let saldo = plan.saldoFinanciado
+  const filas: FilaSimulacionDirecta[] = plan.mensualidades.map((m) => {
+    saldo = Math.max(0, saldo - m.montoCentavos)
+    return {
+      mes: m.numero,
+      cuotaCentavos: m.montoCentavos,
+      capitalCentavos: m.montoCentavos,
+      interesCentavos: 0,
+      saldoCentavos: saldo,
+    }
+  })
+
+  return {
+    engancheTotalCentavos: engancheTotal,
+    apartadoAplicadoCentavos: apartadoAplicado,
+    complementoEngancheCentavos: plan.engancheRestante,
+    saldoFinanciadoCentavos: plan.saldoFinanciado,
+    mensualidadBaseCentavos: plan.mensualidades[0]?.montoCentavos ?? 0,
+    ultimaMensualidadCentavos: plan.mensualidades.at(-1)?.montoCentavos ?? 0,
+    totalInteresCentavos: 0,
+    desembolsoTotalCentavos: plan.precio,
+    filas,
+  }
+}

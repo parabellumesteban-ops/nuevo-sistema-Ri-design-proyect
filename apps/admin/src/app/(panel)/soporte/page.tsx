@@ -18,14 +18,6 @@ const ESTADOS = [
 const TONO = { abierto: 'aviso', en_revision: 'marca', resuelto: 'exito', cerrado: 'neutro' } as const
 const fechaHora = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' })
 
-function extraerTelefonoDeMensajes(mensajes: { cuerpo: string }[]): string {
-  for (const m of mensajes) {
-    const match = m.cuerpo.match(/(?:Tel[eé]fono|Tel|WhatsApp)\s*:\s*([+\d\s()-]{7,20})/i)
-    if (match?.[1]) return match[1].trim()
-  }
-  return ''
-}
-
 export default async function PaginaSoporteAdmin({
   searchParams,
 }: {
@@ -55,19 +47,18 @@ export default async function PaginaSoporteAdmin({
             const href =
               e.id || soloVisitantes
                 ? `/soporte?${new URLSearchParams({
-                    ...(e.id ? { estado: e.id } : {}),
-                    ...(soloVisitantes ? { tipo: 'visitantes' } : {}),
-                  }).toString()}`
+                  ...(e.id ? { estado: e.id } : {}),
+                  ...(soloVisitantes ? { tipo: 'visitantes' } : {}),
+                }).toString()}`
                 : '/soporte'
             return (
               <Link
                 key={e.id || 'all'}
                 href={href}
-                className={`rounded-none border px-3 py-1 font-medium transition ${
-                  estado === e.id
+                className={`rounded-none border px-3 py-1 font-medium transition ${estado === e.id
                     ? 'border-acento bg-acento text-oscuro'
                     : 'border-sobre-marca/25 bg-oscuro-suave text-sobre-marca/85 hover:border-acento hover:text-sobre-marca'
-                }`}
+                  }`}
               >
                 {e.etiqueta}
               </Link>
@@ -82,11 +73,10 @@ export default async function PaginaSoporteAdmin({
             return (
               <Link
                 href={hrefToggle}
-                className={`rounded-none border px-3 py-1 font-medium transition ${
-                  soloVisitantes
+                className={`rounded-none border px-3 py-1 font-medium transition ${soloVisitantes
                     ? 'border-acento bg-superficie text-oscuro'
                     : 'border-acento/50 bg-oscuro-suave text-acento hover:bg-acento hover:text-oscuro'
-                }`}
+                  }`}
               >
                 Prospectos (visitantes)
               </Link>
@@ -129,9 +119,6 @@ export default async function PaginaSoporteAdmin({
                         <Link
                           href={`/clientes?${new URLSearchParams({
                             nuevo: '1',
-                            nombre: tk.nombre,
-                            email: tk.email,
-                            ...(extraerTelefonoDeMensajes(tk.mensajes) ? { telefono: extraerTelefonoDeMensajes(tk.mensajes) } : {}),
                             ticketId: String(tk.id),
                             ...(tk.loteId ? { loteId: String(tk.loteId) } : {}),
                           }).toString()}`}
@@ -159,9 +146,8 @@ export default async function PaginaSoporteAdmin({
                 {tk.mensajes.map((m) => (
                   <div
                     key={m.id}
-                    className={`rounded-control border p-3 text-sm ${
-                      m.autorTipo === 'staff' ? 'border-marca/30 bg-marca-suave/50' : 'border-borde bg-superficie-tenue/65'
-                    }`}
+                    className={`rounded-control border p-3 text-sm ${m.autorTipo === 'staff' ? 'border-marca/30 bg-marca-suave/50' : 'border-borde bg-superficie-tenue/65'
+                      }`}
                   >
                     <div className="mb-1 flex items-center justify-between gap-2 text-xs text-tenue">
                       <strong className="text-texto">

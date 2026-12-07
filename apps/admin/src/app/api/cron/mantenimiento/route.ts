@@ -7,6 +7,7 @@
 
 import { responderCron } from '@/servidor/cron'
 import {
+  ejecutarYGuardarAuditoriaIntegridad,
   evaluarYEnviarAlertasOperativas,
   infra,
   purgarRegistrosExpirados,
@@ -26,6 +27,7 @@ export async function GET(peticion: Request) {
       env.STORAGE_ENCRYPT_AT_REST === 'false'
         ? { revisados: 0, recifrados: 0 }
         : await recifrarDocumentosEnReposo(ctx, almacenamiento)
+    const integridad = await ejecutarYGuardarAuditoriaIntegridad(ctx, almacenamiento).catch(() => null)
     const alertas = await evaluarYEnviarAlertasOperativas({
       db,
       correo,
@@ -38,6 +40,7 @@ export async function GET(peticion: Request) {
       ...purga,
       piiRecifrados: pii.recifrados,
       documentosRecifrados: documentos.recifrados,
+      auditoriaIntegridadOk: integridad?.reporte.ok ?? null,
       alertasOperativasEnviadas: alertas.enviadas,
     }
   })

@@ -1,6 +1,6 @@
 import { puede } from '@ruiz/auth'
 import { listarStaff } from '@ruiz/operaciones'
-import { Boton, EncabezadoSeccion, Insignia, Seleccion, Tarjeta } from '@ruiz/ui'
+import { EncabezadoSeccion, Entrada, Insignia, Seleccion, Tarjeta } from '@ruiz/ui'
 import { notFound } from 'next/navigation'
 import { cambiarRolStaffAccion, desactivarStaffAccion, reactivarStaffAccion, restablecer2faStaffAccion } from '@/acciones/staff'
 import { FormularioAccion } from '@/componentes/formulario-accion'
@@ -71,7 +71,7 @@ export default async function PaginaUsuarios() {
                           <summary className="cursor-pointer rounded-control border border-borde px-2.5 py-1 text-xs font-medium text-texto hover:bg-superficie-tenue">
                             Cambiar rol
                           </summary>
-                          <FormularioAccion accion={cambiarRolStaffAccion} textoBoton="Guardar rol" variante="secundario" className="mt-2 flex items-center gap-2">
+                          <FormularioAccion accion={cambiarRolStaffAccion} textoBoton="Guardar rol" variante="secundario" className="mt-2 grid gap-2">
                             <input type="hidden" name="usuarioId" value={p.usuarioId} />
                             <Seleccion name="rol" defaultValue={p.rol} aria-label={`Rol de ${p.nombre}`} className="text-xs">
                               {Object.entries(ETIQUETA_ROL).map(([valor, etiqueta]) => (
@@ -80,32 +80,42 @@ export default async function PaginaUsuarios() {
                                 </option>
                               ))}
                             </Seleccion>
+                            <Entrada name="motivo" required minLength={5} maxLength={300} placeholder="Motivo para bitácora" aria-label={`Motivo de cambio de rol para ${p.nombre}`} className="text-xs" />
                           </FormularioAccion>
                         </details>
                       ) : null}
                       {p.dosFactores ? (
-                        <form action={restablecer2faStaffAccion}>
-                          <input type="hidden" name="usuarioId" value={p.usuarioId} />
-                          <Boton type="submit" variante="secundario" tamano="chico">
+                        <details className="text-left">
+                          <summary className="cursor-pointer rounded-control border border-borde px-2.5 py-1 text-xs font-medium text-texto hover:bg-superficie-tenue">
                             Restablecer 2FA
-                          </Boton>
-                        </form>
+                          </summary>
+                          <FormularioAccion accion={restablecer2faStaffAccion} textoBoton="Confirmar reinicio 2FA" variante="secundario" className="mt-2 grid gap-2">
+                            <input type="hidden" name="usuarioId" value={p.usuarioId} />
+                            <Entrada name="motivo" required minLength={5} maxLength={300} placeholder="Motivo para bitácora" aria-label={`Motivo de reinicio 2FA para ${p.nombre}`} className="text-xs" />
+                          </FormularioAccion>
+                        </details>
                       ) : null}
                       {p.activo ? (
-                        <form action={desactivarStaffAccion}>
-                          <input type="hidden" name="usuarioId" value={p.usuarioId} />
-                          <Boton type="submit" variante="peligro" tamano="chico">
+                        <details className="text-left">
+                          <summary className="cursor-pointer rounded-control border border-peligro/50 px-2.5 py-1 text-xs font-medium text-peligro hover:bg-peligro/10">
                             Desactivar
-                          </Boton>
-                        </form>
+                          </summary>
+                          <FormularioAccion accion={desactivarStaffAccion} textoBoton="Confirmar desactivación" variante="peligro" className="mt-2 grid gap-2">
+                            <input type="hidden" name="usuarioId" value={p.usuarioId} />
+                            <Entrada name="motivo" required minLength={5} maxLength={300} placeholder="Motivo de la baja" aria-label="Motivo de la acción" className="text-xs" />
+                          </FormularioAccion>
+                        </details>
                       ) : (
-                        <form action={reactivarStaffAccion}>
-                          <input type="hidden" name="usuarioId" value={p.usuarioId} />
-                          <input type="hidden" name="rol" value={p.rol} />
-                          <Boton type="submit" variante="secundario" tamano="chico">
+                        <details className="text-left">
+                          <summary className="cursor-pointer rounded-control border border-borde px-2.5 py-1 text-xs font-medium text-texto hover:bg-superficie-tenue">
                             Reactivar
-                          </Boton>
-                        </form>
+                          </summary>
+                          <FormularioAccion accion={reactivarStaffAccion} textoBoton="Confirmar reactivación" variante="secundario" className="mt-2 grid gap-2">
+                            <input type="hidden" name="usuarioId" value={p.usuarioId} />
+                            <input type="hidden" name="rol" value={p.rol} />
+                            <Entrada name="motivo" required minLength={5} maxLength={300} placeholder="Motivo de reactivación" aria-label={`Motivo de reactivación para ${p.nombre}`} className="text-xs" />
+                          </FormularioAccion>
+                        </details>
                       )}
                     </div>
                   ) : null}

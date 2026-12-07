@@ -120,6 +120,53 @@ export function textoErrorSeguro(e: unknown): string {
   return detalle ? `${d.tipo}: ${detalle}` : d.tipo
 }
 
+const MENSAJES_ZOD_INGLES = /^(Invalid input|Required|Expected |Too small|Too big|Invalid string|Invalid enum|Unrecognized key)/i
+
+/**
+ * Extrae los mensajes de validación en español por campo de un `ZodError` sin exponer PII (`M-37`).
+ * Traduce los mensajes técnicos por defecto en inglés a una descripción clara en español.
+ */
+export function extraerErroresZodPorCampo(e: unknown): Record<string, string> {
+  if (!esObjeto(e) || e.name !== 'ZodError' || !Array.isArray(e.issues)) return {}
+  const salida: Record<string, string> = {}
+  for (const issue of e.issues) {
+    if (!esObjeto(issue)) continue
+    const pathArr = Array.isArray(issue.path) ? issue.path : []
+    const clave = pathArr.length > 0 ? pathArr.map(String).join('.') : '_general'
+    if (clave in salida) continue
+    const msgCrudo = typeof issue.message === 'string' ? issue.message.trim() : ''
+    const msg =
+      !msgCrudo || MENSAJES_ZOD_INGLES.test(msgCrudo)
+        ? 'Dato inválido o incompleto.'
+        : limpiarTextoError(msgCrudo, 180)
+    salida[clave] = msg
+  }
+  return salida
+}
+
+export const MENSAJE_FALLO_RED_ACCION = 'No se pudo conectar con el servidor. Verifica tu conexión e intenta de nuevo.'
+
+/** Detecta errores internos de control de flujo de Next.js App Router (`redirect` / `notFound`). */
+export function esErrorNavegacionNext(e: unknown): boolean {
+  if (!esObjeto(e) || typeof e.digest !== 'string') return false
+  return e.digest.startsWith('NEXT_REDIRECT') || e.digest.startsWith('NEXT_HTTP_ERROR_FALLBACK')
+}
+
+/**
+ * Ejecuta una Server Action de formulario atrapando rechazos de red (`M-39`) sin tragarse
+ * redirecciones legítimas de Next.js (`NEXT_REDIRECT`).
+ */
+export async function capturarRechazoRedAccion<E extends { ok?: boolean; mensaje?: string }>(
+  fn: () => Promise<E>,
+): Promise<E> {
+  try {
+    return await fn()
+  } catch (err) {
+    if (esErrorNavegacionNext(err)) throw err
+    return { ok: false, mensaje: MENSAJE_FALLO_RED_ACCION } as E
+  }
+}
+
 /** Serializador de Pino para `err` y `error`: limpia el error, venga como objeto o como texto. */
 export function serializarErrorParaLog(valor: unknown): unknown {
   if (typeof valor === 'string') return limpiarTextoError(valor)

@@ -68,16 +68,23 @@ export {
   type LoteConAnomalia,
   type PagoDescuadrado,
   type ReporteIntegridadSistema,
+  JOB_AUDITORIA_INTEGRIDAD,
   TRIGGERS_INMUTABLES_REQUERIDOS,
   auditarIntegridadSistema,
+  ejecutarYGuardarAuditoriaIntegridad,
+  obtenerUltimoReporteIntegridad,
 } from './infra/respaldo'
 export { type MensajeCorreo, type ServicioCorreo, crearCorreoEnMemoria, crearServicioCorreo } from './infra/correo'
 export { exigirDentroDeLimite, verificarLimitePeticiones } from './infra/limites'
 export { CAMPOS_REDACTADOS_LOG, crearOpcionesLogger, logger, registrarErrorInesperado } from './infra/logger'
 export {
   type ErrorSeguro,
+  MENSAJE_FALLO_RED_ACCION,
+  capturarRechazoRedAccion,
   crearFolioError,
   describirErrorSeguro,
+  esErrorNavegacionNext,
+  extraerErroresZodPorCampo,
   limpiarTextoError,
   protegerConsolaDeErrores,
   textoErrorSeguro,

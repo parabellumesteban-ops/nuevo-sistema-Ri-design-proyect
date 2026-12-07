@@ -75,8 +75,10 @@ test('siguientes accesos piden el código; el admin da de alta y de baja a una p
   await entrar(paginaCaja, correo, passwordInicial)
   await expect(paginaCaja).toHaveURL(/\/activar-2fa$/)
 
-  // …y al desactivarla pierde el acceso en su siguiente petición.
-  await fila.getByRole('button', { name: 'Desactivar' }).click()
+  // …y al desactivarla con confirmación y motivo (M-40) pierde el acceso en su siguiente petición.
+  await fila.locator('summary', { hasText: 'Desactivar' }).click()
+  await fila.getByLabel('Motivo de la acción').fill('Baja operativa de prueba E2E')
+  await fila.getByRole('button', { name: 'Confirmar desactivación' }).click()
   await expect(fila).toContainText('Desactivado')
   await paginaCaja.goto('/')
   await expect(paginaCaja).toHaveURL(/\/login/)

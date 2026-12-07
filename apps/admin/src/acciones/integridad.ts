@@ -9,11 +9,9 @@
 import {
   type ReporteIntegridadSistema,
   type ResultadoVerificacionSello,
-  auditarIntegridadSistema,
-  enTransaccion,
+  ejecutarYGuardarAuditoriaIntegridad,
   infra,
   marcarIncidenciaMigracionResuelta,
-  registrarBitacora,
   verificarSelloComprobante,
 } from '@ruiz/operaciones'
 import { revalidatePath } from 'next/cache'
@@ -56,23 +54,7 @@ export interface EstadoAuditoriaIntegridad extends EstadoForm {
 export async function ejecutarAuditoriaIntegridadAccion(_form: FormData): Promise<EstadoAuditoriaIntegridad> {
   const c = await ctx()
   const r = await ejecutar(async () => {
-    const reporte = await auditarIntegridadSistema(c, infra().almacenamiento)
-    await enTransaccion(c, (tx) =>
-      registrarBitacora(tx, c, {
-        accion: 'auditoria_integridad',
-        tabla: 'sistema',
-        detalle: {
-          ok: reporte.ok,
-          triggersFaltantes: reporte.triggersFaltantes.length,
-          pagosDescuadrados: reporte.cuadraturaPagos.pagosDescuadrados.length,
-          anomaliasVentas: reporte.cuadraturaVentas.anomalias.length,
-          lotesConAnomalia: reporte.coherenciaInventario.lotesConAnomalia.length,
-          piiCorruptos: reporte.criptografiaPii.clientesCorruptos.length,
-          documentosCorruptos: reporte.documentosCorruptos.length,
-          contratosFaltantes: reporte.contratosFaltantes.length,
-        },
-      }),
-    )
+    const { reporte } = await ejecutarYGuardarAuditoriaIntegridad(c, infra().almacenamiento, { registrarEnBitacora: true })
     return reporte
   })
   if (!r.ok) return r

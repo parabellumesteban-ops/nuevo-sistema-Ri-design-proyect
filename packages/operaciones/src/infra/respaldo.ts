@@ -11,12 +11,15 @@
 
 import { autorizar } from '@ruiz/auth'
 import { esquema } from '@ruiz/db'
-import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import type { Contexto } from '../contexto'
+import { enTransaccion, registrarBitacora } from '../transaccion'
 import { type ServicioAlmacenamiento, verificarIntegridadBytes } from './almacenamiento'
 import { logger } from './logger'
 
-const { clientes, contratos, documentos, lotes, mediosPublicos } = esquema
+const { clientes, contratos, documentos, jobRuns, lotes, mediosPublicos } = esquema
+
+export const JOB_AUDITORIA_INTEGRIDAD = 'auditoria_integridad'
 
 /** Triggers de PostgreSQL que garantizan inmutabilidad contable, forense y candados de integridad. */
 export const TRIGGERS_INMUTABLES_REQUERIDOS = [
@@ -527,4 +530,101 @@ export async function auditarIntegridadSistema(
     contratosFaltantes,
     verificadoAt: ctx.ahora.toISOString(),
   }
+}
+
+function extraerReporteDeResumen(resumen: unknown): ReporteIntegridadSistema | null {
+  if (!resumen || typeof resumen !== 'object') return null
+  const r = (resumen as { reporte?: unknown }).reporte
+  if (!r || typeof r !== 'object') return null
+  const rep = r as Partial<ReporteIntegridadSistema>
+  if (
+    typeof rep.ok !== 'boolean' ||
+    !Array.isArray(rep.triggersActivos) ||
+    !Array.isArray(rep.triggersRequeridos) ||
+    !Array.isArray(rep.triggersFaltantes) ||
+    typeof rep.verificadoAt !== 'string'
+  ) {
+    return null
+  }
+  return rep as ReporteIntegridadSistema
+}
+
+/**
+ * Ejecuta `auditarIntegridadSistema`, persiste el resultado sin PII en `job_runs` (`M-36`)
+ * y opcionalmente deja constancia en `audit_log`.
+ */
+export async function ejecutarYGuardarAuditoriaIntegridad(
+  ctx: Contexto,
+  almacenamiento: ServicioAlmacenamiento,
+  opciones?: { registrarEnBitacora?: boolean },
+): Promise<{ reporte: ReporteIntegridadSistema; ejecutadoAt: string }> {
+  const reporte = await auditarIntegridadSistema(ctx, almacenamiento)
+  const ejecutadoAt = reporte.verificadoAt
+
+  await ctx.db.insert(jobRuns).values({
+    job: JOB_AUDITORIA_INTEGRIDAD,
+    iniciadoAt: ctx.ahora,
+    terminadoAt: new Date(),
+    estado: reporte.ok ? 'ok' : 'parcial',
+    resumen: {
+      ok: reporte.ok,
+      ejecutadoAt,
+      reporte,
+    },
+  })
+
+  if (opciones?.registrarEnBitacora) {
+    await enTransaccion(ctx, (tx) =>
+      registrarBitacora(tx, ctx, {
+        accion: 'auditoria_integridad',
+        tabla: 'sistema',
+        detalle: {
+          ok: reporte.ok,
+          triggersFaltantes: reporte.triggersFaltantes.length,
+          pagosDescuadrados: reporte.cuadraturaPagos.pagosDescuadrados.length,
+          anomaliasVentas: reporte.cuadraturaVentas.anomalias.length,
+          lotesConAnomalia: reporte.coherenciaInventario.lotesConAnomalia.length,
+          piiCorruptos: reporte.criptografiaPii.clientesCorruptos.length,
+          documentosCorruptos: reporte.documentosCorruptos.length,
+          contratosFaltantes: reporte.contratosFaltantes.length,
+        },
+      }),
+    )
+  }
+
+  return { reporte, ejecutadoAt }
+}
+
+/**
+ * Devuelve el último reporte guardado en `job_runs` sin volver a descifrar PII ni leer el almacenamiento
+ * en cada visita a `/integridad` (`M-36`). Si todavía no existe reporte guardado y `ejecutarSiNoExiste`
+ * está activo (por defecto), ejecuta y guarda la primera auditoría.
+ */
+export async function obtenerUltimoReporteIntegridad(
+  ctx: Contexto,
+  almacenamiento: ServicioAlmacenamiento,
+  opciones?: { ejecutarSiNoExiste?: boolean },
+): Promise<{ reporte: ReporteIntegridadSistema; ejecutadoAt: string; desdeCache: boolean }> {
+  if (ctx.actor.tipo !== 'sistema') {
+    autorizar(ctx.actor, 'ver_bitacora')
+  }
+
+  const [ultima] = await ctx.db
+    .select({ resumen: jobRuns.resumen })
+    .from(jobRuns)
+    .where(eq(jobRuns.job, JOB_AUDITORIA_INTEGRIDAD))
+    .orderBy(desc(jobRuns.id))
+    .limit(1)
+
+  const guardado = extraerReporteDeResumen(ultima?.resumen)
+  if (guardado) {
+    return { reporte: guardado, ejecutadoAt: guardado.verificadoAt, desdeCache: true }
+  }
+
+  if (opciones?.ejecutarSiNoExiste === false) {
+    throw new Error('No existe un reporte de integridad guardado.')
+  }
+
+  const nuevo = await ejecutarYGuardarAuditoriaIntegridad(ctx, almacenamiento)
+  return { ...nuevo, desdeCache: false }
 }

@@ -13,7 +13,6 @@ import { puede } from '@ruiz/auth'
 import {
   UMBRAL_DISCO_ALERTA_PCT,
   UMBRAL_RESPALDO_ATRASADO_HORAS,
-  auditarIntegridadSistema,
   contarAlertasExfiltracionRecientes,
   infra,
   inspeccionarEstadoRespaldosLocal,
@@ -21,6 +20,7 @@ import {
   listarIncidenciasMigracion,
   listarJobRuns,
   medirEstadoDiscoRespaldos,
+  obtenerUltimoReporteIntegridad,
   resolverDirectorioAlmacenamiento,
 } from '@ruiz/operaciones'
 import { Alerta, Boton, Campo, EncabezadoSeccion, Entrada, Insignia, Seleccion, Tarjeta } from '@ruiz/ui'
@@ -117,8 +117,8 @@ export default async function PaginaIntegridad({
 
   const ctx = await contextoDe(actor)
   const dirRespaldos = resolverDirRespaldos()
-  const [reporte, respaldo, estadoRespaldos, disco, jobs, eventos, incidencias, alertasSeguridad] = await Promise.all([
-    auditarIntegridadSistema(ctx, infra().almacenamiento),
+  const [estadoIntegridad, respaldo, estadoRespaldos, disco, jobs, eventos, incidencias, alertasSeguridad] = await Promise.all([
+    obtenerUltimoReporteIntegridad(ctx, infra().almacenamiento),
     leerUltimoRespaldo(),
     inspeccionarEstadoRespaldosLocal(dirRespaldos),
     medirEstadoDiscoRespaldos(dirRespaldos),
@@ -127,6 +127,7 @@ export default async function PaginaIntegridad({
     listarIncidenciasMigracion(ctx, tab === 'migracion' ? { severidad, soloPendientes, limite: 120 } : { limite: 20 }),
     contarAlertasExfiltracionRecientes(ctx),
   ])
+  const { reporte } = estadoIntegridad
 
   const tarjetasAuditoria = [
     {
@@ -190,7 +191,7 @@ export default async function PaginaIntegridad({
       <EncabezadoSeccion
         etiqueta="Auditoría criptográfica y contable"
         titulo="Integridad del sistema y respaldos"
-        subtitulo="Supervisión en vivo de invariantes contables, criptográficos, de inventario, crons, webhooks Quentli e incidencias de migración."
+        subtitulo={`Último reporte guardado: ${fechaHora.format(new Date(estadoIntegridad.ejecutadoAt))} (${estadoIntegridad.desdeCache ? 'caché de job_runs' : 'ejecución inicial'}). Usa "Ejecutar auditoría y registrar en bitácora" para refrescar bajo demanda.`}
         acciones={
           <Insignia tono={reporte.ok ? 'exito' : 'peligro'} punto>
             {reporte.ok ? 'Sistema íntegro (6/6 auditorías)' : 'Anomalías detectadas'}
@@ -211,9 +212,8 @@ export default async function PaginaIntegridad({
             key={item.id}
             href={`/integridad?tab=${item.id}`}
             aria-current={tab === item.id ? 'page' : undefined}
-            className={`rounded-control px-3.5 py-1.5 text-sm font-medium transition ${
-              tab === item.id ? 'bg-oscuro text-sobre-marca' : 'border border-borde bg-superficie text-texto hover:bg-superficie-tenue'
-            }`}
+            className={`rounded-control px-3.5 py-1.5 text-sm font-medium transition ${tab === item.id ? 'bg-oscuro text-sobre-marca' : 'border border-borde bg-superficie text-texto hover:bg-superficie-tenue'
+              }`}
           >
             {item.etiqueta}
           </Link>

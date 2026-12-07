@@ -281,10 +281,16 @@ export default async function PaginaVenta({ params }: { params: Promise<{ id: st
           <h2 className="mb-4 font-semibold">Formalizar</h2>
           <FormularioFormalizar
             ventaId={venta.id}
+            precioListaCentavos={venta.precioListaCentavos}
+            apartadoCentavos={venta.apartadoCentavos}
+            engancheMinimoCentavos={desarrollo.engancheMinimoCentavos}
             engancheMinimo={formatearMxn(desarrollo.engancheMinimoCentavos)}
+            diasEnganche={desarrollo.diasEnganche}
+            fechaHoyMx={hoy}
             puedeDescontar={puede(actor, 'autorizar_descuento')}
             enganchePropuesto={venta.enganchePropuestoCentavos ? (venta.enganchePropuestoCentavos / 100).toFixed(2) : undefined}
             plazoPropuesto={venta.plazoMesesPropuesto ?? undefined}
+            descuentoCotizadoCentavos={venta.descuentoCentavos}
             descuentoCotizado={venta.descuentoCentavos > 0 ? (venta.descuentoCentavos / 100).toFixed(2) : undefined}
             descuentoMotivoCotizado={venta.descuentoMotivo ?? undefined}
           />

@@ -7,13 +7,13 @@
 import { ErrorDePermiso, alcanceDe, autorizar } from '@ruiz/auth'
 import { type Db, esquema } from '@ruiz/db'
 import { ErrorDeNegocio } from '@ruiz/dominio'
-import { and, desc, eq, exists, ilike, inArray, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, ilike, inArray, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { id, opcional, texto, textoLargo } from '../catalogo/esquemas'
 import { type Contexto, idDelActor } from '../contexto'
 import { enTransaccion } from '../transaccion'
 
-const { clientes, desarrollos, lotes, prospectos, ticketsSoporte, usuarios } = esquema
+const { clientes, desarrollos, lotes, mensajesSoporte, prospectos, ticketsSoporte, usuarios } = esquema
 
 export type EtapaProspecto = (typeof prospectos.$inferSelect)['etapa']
 export type OrigenProspecto = (typeof prospectos.$inferSelect)['origen']
@@ -37,6 +37,75 @@ export interface ProspectoResumen {
   proximoSeguimientoAt: Date | null
   createdAt: Date
   updatedAt: Date
+}
+
+export interface DatosPrecargaCliente {
+  nombre: string
+  email: string
+  telefono: string | null
+  loteId: number | null
+  prospectoId: number | null
+  ticketId: number | null
+}
+
+/**
+ * Carga en el servidor los datos de contacto de un prospecto o ticket por su ID para precargar
+ * el formulario de alta de cliente sin exponer PII en parámetros de URL (`M-20`).
+ */
+export async function obtenerDatosPrecargaCliente(ctx: Contexto, entrada: unknown): Promise<DatosPrecargaCliente | null> {
+  const alcance = alcanceProspectos(ctx.actor)
+  if (alcance === 'ninguno') return null
+  const f = z
+    .strictObject({
+      prospectoId: opcional(id),
+      ticketId: opcional(id),
+    })
+    .parse(entrada ?? {})
+
+  const actorId = idDelActor(ctx.actor) ?? ''
+
+  if (f.prospectoId) {
+    const [p] = await ctx.db.select().from(prospectos).where(eq(prospectos.id, f.prospectoId)).limit(1)
+    if (!p) return null
+    if (alcance === 'propios' && p.asignadoA !== null && p.asignadoA !== actorId) return null
+    return {
+      nombre: p.nombre,
+      email: p.email.endsWith('.local') ? '' : p.email,
+      telefono: p.telefono,
+      loteId: p.loteInteresId,
+      prospectoId: p.id,
+      ticketId: p.ticketOrigenId,
+    }
+  }
+
+  if (f.ticketId) {
+    const [tk] = await ctx.db.select().from(ticketsSoporte).where(eq(ticketsSoporte.id, f.ticketId)).limit(1)
+    if (!tk) return null
+    if (alcance === 'propios' && tk.asignadoA !== null && tk.asignadoA !== actorId) return null
+    const mensajes = await ctx.db
+      .select({ cuerpo: mensajesSoporte.cuerpo })
+      .from(mensajesSoporte)
+      .where(eq(mensajesSoporte.ticketId, tk.id))
+      .orderBy(asc(mensajesSoporte.id))
+    let telefono: string | null = null
+    for (const m of mensajes) {
+      const encontrado = extraerTelefonoDeTexto(m.cuerpo)
+      if (encontrado) {
+        telefono = encontrado
+        break
+      }
+    }
+    return {
+      nombre: tk.nombre,
+      email: tk.email,
+      telefono,
+      loteId: tk.loteId,
+      prospectoId: null,
+      ticketId: tk.id,
+    }
+  }
+
+  return null
 }
 
 /** Extrae el primer número telefónico legible desde el mensaje de un visitante/prospecto. */
@@ -103,10 +172,10 @@ async function hidratarProspectos(db: Db, filas: (typeof prospectos.$inferSelect
   const [infoLotes, infoStaff] = await Promise.all([
     loteIds.length > 0
       ? db
-          .select({ id: lotes.id, clave: lotes.clave, desarrolloNombre: desarrollos.nombre })
-          .from(lotes)
-          .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
-          .where(inArray(lotes.id, loteIds))
+        .select({ id: lotes.id, clave: lotes.clave, desarrolloNombre: desarrollos.nombre })
+        .from(lotes)
+        .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+        .where(inArray(lotes.id, loteIds))
       : Promise.resolve([]),
     asignadoIds.length > 0
       ? db.select({ id: usuarios.id, name: usuarios.name }).from(usuarios).where(inArray(usuarios.id, asignadoIds))
@@ -163,18 +232,18 @@ export async function listarProspectos(ctx: Contexto, filtro?: unknown): Promise
     ...(f.soloActivos ? [ne(prospectos.etapa, 'ganado'), ne(prospectos.etapa, 'descartado')] : []),
     ...(patron
       ? [
-          or(
-            ilike(prospectos.nombre, patron),
-            ilike(prospectos.email, patron),
-            ilike(prospectos.telefono, patron),
-            exists(
-              ctx.db
-                .select({ id: lotes.id })
-                .from(lotes)
-                .where(and(eq(lotes.id, prospectos.loteInteresId), ilike(lotes.clave, patron))),
-            ),
+        or(
+          ilike(prospectos.nombre, patron),
+          ilike(prospectos.email, patron),
+          ilike(prospectos.telefono, patron),
+          exists(
+            ctx.db
+              .select({ id: lotes.id })
+              .from(lotes)
+              .where(and(eq(lotes.id, prospectos.loteInteresId), ilike(lotes.clave, patron))),
           ),
-        ]
+        ),
+      ]
       : []),
   ]
 

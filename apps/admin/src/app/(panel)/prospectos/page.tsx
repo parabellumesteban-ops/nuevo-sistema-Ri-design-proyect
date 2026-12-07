@@ -60,20 +60,19 @@ export default async function PaginaProspectosAdmin({
             const href =
               e.id || busqueda
                 ? `/prospectos?${new URLSearchParams({
-                    ...(e.id ? { etapa: e.id } : {}),
-                    ...(busqueda ? { q: busqueda } : {}),
-                  }).toString()}`
+                  ...(e.id ? { etapa: e.id } : {}),
+                  ...(busqueda ? { q: busqueda } : {}),
+                }).toString()}`
                 : '/prospectos'
             const total = e.id ? (conteos.get(e.id) ?? 0) : todos.length
             return (
               <Link
                 key={e.id || 'all'}
                 href={href}
-                className={`rounded-none border px-3 py-1 font-medium transition ${
-                  etapaValida === e.id
+                className={`rounded-none border px-3 py-1 font-medium transition ${etapaValida === e.id
                     ? 'border-acento bg-acento text-oscuro'
                     : 'border-sobre-marca/25 bg-oscuro-suave text-sobre-marca/85 hover:border-acento hover:text-sobre-marca'
-                }`}
+                  }`}
               >
                 {e.etiqueta} ({total})
               </Link>
@@ -166,9 +165,6 @@ export default async function PaginaProspectosAdmin({
                   <Link
                     href={`/clientes?${new URLSearchParams({
                       nuevo: '1',
-                      nombre: p.nombre,
-                      email: p.email,
-                      ...(p.telefono ? { telefono: p.telefono } : {}),
                       prospectoId: String(p.id),
                       ...(p.ticketOrigenId ? { ticketId: String(p.ticketOrigenId) } : {}),
                       ...(p.loteInteresId ? { loteId: String(p.loteInteresId) } : {}),

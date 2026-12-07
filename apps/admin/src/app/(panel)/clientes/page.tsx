@@ -1,5 +1,5 @@
 import { puede } from '@ruiz/auth'
-import { listarClientesPaginado } from '@ruiz/operaciones'
+import { listarClientesPaginado, obtenerDatosPrecargaCliente } from '@ruiz/operaciones'
 import { Boton, EncabezadoSeccion, Entrada, Insignia, Tarjeta } from '@ruiz/ui'
 import Link from 'next/link'
 import { crearClienteAccion } from '@/acciones/clientes'
@@ -20,15 +20,26 @@ function dividirNombreCompleto(completo: string): { nombre: string; apellidoPate
 export default async function PaginaClientes({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; pagina?: string; nuevo?: string; nombre?: string; email?: string; telefono?: string; ticketId?: string; prospectoId?: string; loteId?: string }>
+  searchParams: Promise<{ q?: string; pagina?: string; nuevo?: string; ticketId?: string; prospectoId?: string; loteId?: string }>
 }) {
   const { actor } = await requerirStaff()
-  const { q, pagina: paginaRaw, nuevo, nombre, email, telefono, ticketId, prospectoId, loteId } = await searchParams
+  const { q, pagina: paginaRaw, nuevo, ticketId, prospectoId, loteId } = await searchParams
   const busqueda = (q ?? '').slice(0, 80)
   const pagina = paginaRaw && /^\d+$/.test(paginaRaw) ? Math.max(1, Number(paginaRaw)) : 1
-  const resultado = await oNoEncontrado(async () =>
-    listarClientesPaginado(await contextoDe(actor), { busqueda: busqueda || undefined, pagina, porPagina: 50 }),
-  )
+  const ctx = await contextoDe(actor)
+  const abrirNuevo = nuevo === '1'
+  const ticketIdValido = ticketId && /^\d+$/.test(ticketId) ? ticketId : ''
+  const prospectoIdValido = prospectoId && /^\d+$/.test(prospectoId) ? prospectoId : ''
+
+  const [resultado, precarga] = await Promise.all([
+    oNoEncontrado(() => listarClientesPaginado(ctx, { busqueda: busqueda || undefined, pagina, porPagina: 50 })),
+    abrirNuevo && (prospectoIdValido || ticketIdValido)
+      ? obtenerDatosPrecargaCliente(ctx, {
+        prospectoId: prospectoIdValido ? Number(prospectoIdValido) : null,
+        ticketId: ticketIdValido ? Number(ticketIdValido) : null,
+      })
+      : Promise.resolve(null),
+  ])
   const { clientes, total, conCorreo, conTelefono, pagina: paginaActual, totalPaginas } = resultado
   const urlPagina = (p: number) => {
     const qs = new URLSearchParams()
@@ -37,18 +48,15 @@ export default async function PaginaClientes({
     const str = qs.toString()
     return str ? `/clientes?${str}` : '/clientes'
   }
-  const abrirNuevo = nuevo === '1'
-  const nombreDividido = dividirNombreCompleto(nombre ?? '')
-  const ticketIdValido = ticketId && /^\d+$/.test(ticketId) ? ticketId : ''
-  const prospectoIdValido = prospectoId && /^\d+$/.test(prospectoId) ? prospectoId : ''
-  const loteIdValido = loteId && /^\d+$/.test(loteId) ? loteId : ''
-  const valoresIniciales = abrirNuevo
-    ? {
-        ...nombreDividido,
-        email: (email ?? '').slice(0, 254),
-        telefono: (telefono ?? '').slice(0, 20),
+  const loteIdValido = loteId && /^\d+$/.test(loteId) ? loteId : precarga?.loteId ? String(precarga.loteId) : ''
+  const valoresIniciales =
+    abrirNuevo && precarga
+      ? {
+        ...dividirNombreCompleto(precarga.nombre),
+        email: precarga.email.slice(0, 254),
+        telefono: (precarga.telefono ?? '').slice(0, 20),
       }
-    : undefined
+      : undefined
 
   return (
     <div className="grid gap-6">
