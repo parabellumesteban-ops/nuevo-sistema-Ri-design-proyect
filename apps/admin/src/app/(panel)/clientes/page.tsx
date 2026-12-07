@@ -1,5 +1,5 @@
 import { puede } from '@ruiz/auth'
-import { listarClientes } from '@ruiz/operaciones'
+import { listarClientesPaginado } from '@ruiz/operaciones'
 import { Boton, EncabezadoSeccion, Entrada, Insignia, Tarjeta } from '@ruiz/ui'
 import Link from 'next/link'
 import { crearClienteAccion } from '@/acciones/clientes'
@@ -20,12 +20,23 @@ function dividirNombreCompleto(completo: string): { nombre: string; apellidoPate
 export default async function PaginaClientes({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; nuevo?: string; nombre?: string; email?: string; telefono?: string; ticketId?: string; prospectoId?: string; loteId?: string }>
+  searchParams: Promise<{ q?: string; pagina?: string; nuevo?: string; nombre?: string; email?: string; telefono?: string; ticketId?: string; prospectoId?: string; loteId?: string }>
 }) {
   const { actor } = await requerirStaff()
-  const { q, nuevo, nombre, email, telefono, ticketId, prospectoId, loteId } = await searchParams
+  const { q, pagina: paginaRaw, nuevo, nombre, email, telefono, ticketId, prospectoId, loteId } = await searchParams
   const busqueda = (q ?? '').slice(0, 80)
-  const clientes = await oNoEncontrado(async () => listarClientes(await contextoDe(actor), { busqueda }))
+  const pagina = paginaRaw && /^\d+$/.test(paginaRaw) ? Math.max(1, Number(paginaRaw)) : 1
+  const resultado = await oNoEncontrado(async () =>
+    listarClientesPaginado(await contextoDe(actor), { busqueda: busqueda || undefined, pagina, porPagina: 50 }),
+  )
+  const { clientes, total, conCorreo, conTelefono, pagina: paginaActual, totalPaginas } = resultado
+  const urlPagina = (p: number) => {
+    const qs = new URLSearchParams()
+    if (busqueda) qs.set('q', busqueda)
+    if (p > 1) qs.set('pagina', String(p))
+    const str = qs.toString()
+    return str ? `/clientes?${str}` : '/clientes'
+  }
   const abrirNuevo = nuevo === '1'
   const nombreDividido = dividirNombreCompleto(nombre ?? '')
   const ticketIdValido = ticketId && /^\d+$/.test(ticketId) ? ticketId : ''
@@ -60,15 +71,15 @@ export default async function PaginaClientes({
       <div className="grid gap-4 sm:grid-cols-3">
         <Tarjeta interactiva className="animar-entrada escalon-1 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Clientes en vista</p>
-          <p className="cifra mt-1.5 text-2xl font-bold">{clientes.length}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold">{total}</p>
         </Tarjeta>
         <Tarjeta interactiva className="animar-entrada escalon-2 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Con correo registrado</p>
-          <p className="cifra mt-1.5 text-2xl font-bold text-botanico">{clientes.filter((c) => Boolean(c.email)).length}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold text-botanico">{conCorreo}</p>
         </Tarjeta>
         <Tarjeta interactiva className="animar-entrada escalon-3 rounded-none">
           <p className="text-xs font-medium text-tenue uppercase">Con teléfono registrado</p>
-          <p className="cifra mt-1.5 text-2xl font-bold">{clientes.filter((c) => Boolean(c.telefono)).length}</p>
+          <p className="cifra mt-1.5 text-2xl font-bold">{conTelefono}</p>
         </Tarjeta>
       </div>
 
@@ -79,6 +90,28 @@ export default async function PaginaClientes({
           Buscar
         </Boton>
       </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-tenue">
+        <p>
+          Mostrando <strong className="text-texto">{clientes.length}</strong> de <strong className="text-texto">{total}</strong>{' '}
+          {total === 1 ? 'cliente' : 'clientes'}
+          {totalPaginas > 1 ? ` · Página ${paginaActual} de ${totalPaginas}` : ''}
+        </p>
+        {totalPaginas > 1 ? (
+          <div className="flex items-center gap-2">
+            {paginaActual > 1 ? (
+              <Link href={urlPagina(paginaActual - 1)} className="rounded-control border border-borde px-2.5 py-1 font-medium text-texto hover:bg-fondo">
+                ← Anterior
+              </Link>
+            ) : null}
+            {paginaActual < totalPaginas ? (
+              <Link href={urlPagina(paginaActual + 1)} className="rounded-control border border-borde px-2.5 py-1 font-medium text-texto hover:bg-fondo">
+                Siguiente →
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       <Tarjeta className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">

@@ -12,7 +12,13 @@ import { z } from 'zod'
 import { id, opcional, texto } from '../catalogo/esquemas'
 import type { Contexto } from '../contexto'
 import { exigirDentroDeLimite } from '../infra/limites'
-import { type EstadoCuentaVenta, cargarEstadoCuentaEnDb, cargarEstadosCuentaEnLote } from '../pagos/estado-cuenta'
+import {
+  type EstadoCuentaVenta,
+  aislarEstadoCuentaParaCliente,
+  cargarEstadoCuentaEnDb,
+  cargarEstadosCuentaEnLote,
+  obtenerCorteTraspasoCliente,
+} from '../pagos/estado-cuenta'
 import { enTransaccion } from '../transaccion'
 
 const { beneficiarios, clientes, cobros, contratos, desarrollos, documentos, lotes, traspasos, ventas } = esquema
@@ -133,9 +139,12 @@ export async function listarMisLotesPortal(ctx: Contexto): Promise<LoteDeCliente
 export async function obtenerMiVentaPortal(ctx: Contexto, entrada: unknown): Promise<EstadoCuentaVenta> {
   const clienteId = exigirCliente(ctx)
   const ventaId = id.parse(entrada)
-  const cuenta = await cargarEstadoCuentaEnDb(ctx.db, ventaId, ctx.ahora)
+  const [cuenta, corteTraspaso] = await Promise.all([
+    cargarEstadoCuentaEnDb(ctx.db, ventaId, ctx.ahora),
+    obtenerCorteTraspasoCliente(ctx.db, ventaId, clienteId),
+  ])
   if (cuenta.venta.clienteId !== clienteId) throw new ErrorDePermiso('ver_estado_cuenta')
-  return { ...cuenta, pagos: cuenta.pagos.filter((p) => p.clienteId === clienteId) }
+  return aislarEstadoCuentaParaCliente(cuenta, clienteId, corteTraspaso)
 }
 
 export interface CobroPendientePortal {
@@ -152,7 +161,7 @@ export async function listarMisPagosPortal(ctx: Contexto) {
   const clienteId = exigirCliente(ctx)
   const misVentas = await ctx.db.select({ id: ventas.id }).from(ventas).where(eq(ventas.clienteId, clienteId)).orderBy(desc(ventas.id))
   const ids = misVentas.map((v) => v.id)
-  const [cuentas, cobrosPendientes] = await Promise.all([
+  const [cuentas, cobrosPendientes, cortes] = await Promise.all([
     cargarEstadosCuentaEnLote(ctx.db, ids, ctx.ahora),
     ids.length > 0
       ? ctx.db
@@ -169,6 +178,7 @@ export async function listarMisPagosPortal(ctx: Contexto) {
         .where(and(eq(cobros.clienteId, clienteId), eq(cobros.estado, 'pendiente'), inArray(cobros.ventaId, ids)))
         .orderBy(desc(cobros.id))
       : Promise.resolve([]),
+    mapaCortesTraspasoCliente(ctx.db, clienteId),
   ])
   const cobrosPorVenta = new Map<number, CobroPendientePortal[]>()
   for (const cp of cobrosPendientes) {
@@ -179,8 +189,7 @@ export async function listarMisPagosPortal(ctx: Contexto) {
   return {
     fechaMexico: hoyMx(ctx.ahora),
     cuentas: cuentas.map((c) => ({
-      ...c,
-      pagos: c.pagos.filter((p) => p.clienteId === clienteId),
+      ...aislarEstadoCuentaParaCliente(c, clienteId, cortes.get(c.venta.id) ?? null),
       cobrosPendientes: cobrosPorVenta.get(c.venta.id) ?? [],
     })),
   }

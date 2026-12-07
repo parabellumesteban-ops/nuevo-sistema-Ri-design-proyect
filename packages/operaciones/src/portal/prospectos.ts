@@ -7,7 +7,7 @@
 import { ErrorDePermiso, alcanceDe, autorizar } from '@ruiz/auth'
 import { type Db, esquema } from '@ruiz/db'
 import { ErrorDeNegocio } from '@ruiz/dominio'
-import { and, desc, eq, inArray, ne, or } from 'drizzle-orm'
+import { and, desc, eq, exists, ilike, inArray, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { id, opcional, texto, textoLargo } from '../catalogo/esquemas'
 import { type Contexto, idDelActor } from '../contexto'
@@ -149,13 +149,33 @@ export async function listarProspectos(ctx: Contexto, filtro?: unknown): Promise
       etapa: opcional(z.enum(esquema.etapaProspecto.enumValues)),
       soloActivos: z.boolean().optional(),
       busqueda: opcional(texto(80)),
+      asignadoA: opcional(texto(120)),
     })
     .parse(filtro ?? {})
 
+  const asignadoEfectivo = alcance === 'propios' ? (idDelActor(ctx.actor) ?? '') : (f.asignadoA ?? null)
+  const q = f.busqueda?.trim()
+  const patron = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : null
+
   const condiciones = [
-    ...(alcance === 'propios' ? [eq(prospectos.asignadoA, idDelActor(ctx.actor) ?? '')] : []),
+    ...(asignadoEfectivo ? [eq(prospectos.asignadoA, asignadoEfectivo)] : []),
     ...(f.etapa ? [eq(prospectos.etapa, f.etapa)] : []),
     ...(f.soloActivos ? [ne(prospectos.etapa, 'ganado'), ne(prospectos.etapa, 'descartado')] : []),
+    ...(patron
+      ? [
+          or(
+            ilike(prospectos.nombre, patron),
+            ilike(prospectos.email, patron),
+            ilike(prospectos.telefono, patron),
+            exists(
+              ctx.db
+                .select({ id: lotes.id })
+                .from(lotes)
+                .where(and(eq(lotes.id, prospectos.loteInteresId), ilike(lotes.clave, patron))),
+            ),
+          ),
+        ]
+      : []),
   ]
 
   const filas = await ctx.db
@@ -165,17 +185,7 @@ export async function listarProspectos(ctx: Contexto, filtro?: unknown): Promise
     .orderBy(desc(prospectos.updatedAt), desc(prospectos.id))
     .limit(150)
 
-  const q = f.busqueda?.toLowerCase() ?? ''
-  const filtradas = q
-    ? filas.filter(
-        (p) =>
-          p.nombre.toLowerCase().includes(q) ||
-          p.email.toLowerCase().includes(q) ||
-          (p.telefono ?? '').toLowerCase().includes(q),
-      )
-    : filas
-
-  return hidratarProspectos(ctx.db, filtradas)
+  return hidratarProspectos(ctx.db, filas)
 }
 
 /** Avanza o descarta un prospecto en el pipeline comercial sincronizando su ticket origen si existe. */

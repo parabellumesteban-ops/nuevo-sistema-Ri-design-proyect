@@ -25,7 +25,17 @@ const FiltroPagosSchema = z.strictObject({
   desde: fechaFiltro,
   hasta: fechaFiltro,
   desarrolloId: opcional(id),
+  todoElHistorial: z.boolean().optional(),
 })
+
+function restarDiasIso(fechaIso: string, dias: number): string {
+  const [anioStr, mesStr, diaStr] = fechaIso.split('-')
+  const base = new Date(Date.UTC(Number(anioStr), Number(mesStr) - 1, Number(diaStr) - dias))
+  const anio = String(base.getUTCFullYear()).padStart(4, '0')
+  const mes = String(base.getUTCMonth() + 1).padStart(2, '0')
+  const dia = String(base.getUTCDate()).padStart(2, '0')
+  return `${anio}-${mes}-${dia}`
+}
 
 const FiltroPagosListadoSchema = FiltroPagosSchema.extend({
   busqueda: opcional(texto(120)),
@@ -83,6 +93,7 @@ export interface AnaliticaCobranza {
   serieDiaria: { fecha: string; pagos: number; cajaCentavos: number; pasarelaCentavos: number; totalCentavos: number }[]
   porFormaPago: { formaPago: (typeof pagos.$inferSelect)['formaPago']; pagos: number; montoCentavos: number }[]
   porCuenta: { cuentaNombre: string; banco: string; pagos: number; montoCentavos: number }[]
+  periodoAplicado: { desde: string | null; hasta: string | null; porDefecto90Dias: boolean }
 }
 
 export interface CuotaPendienteReporte {
@@ -440,74 +451,123 @@ export async function listarPagosReporte(ctx: Contexto, filtro?: unknown): Promi
   return res.pagos
 }
 
-/** Agrega pagos vigentes por fecha, forma de pago y cuenta receptora (sin datos restringidos). */
+/**
+ * Agrega pagos vigentes en SQL (`SUM`/`COUNT ... GROUP BY`) por fecha, forma de pago y cuenta receptora
+ * sin truncamiento en memoria (`F-17`). Cuando no se indican `desde` ni `hasta` (y `todoElHistorial` no es true),
+ * aplica una ventana por defecto de 90 días terminando en la fecha actual de México.
+ */
 export async function obtenerAnaliticaCobranza(ctx: Contexto, filtro?: unknown): Promise<AnaliticaCobranza> {
   autorizar(ctx.actor, 'ver_pagos')
   const f = FiltroPagosSchema.parse(filtro ?? {})
 
-  const rows = await ctx.db
-    .select({
-      fechaPago: pagos.fechaPago,
-      montoCentavos: pagos.montoCentavos,
-      formaPago: pagos.formaPago,
-      origen: pagos.origen,
-      cuentaNombre: cuentasBancarias.nombre,
-      banco: cuentasBancarias.banco,
-    })
-    .from(pagos)
-    .innerJoin(ventas, eq(ventas.id, pagos.ventaId))
-    .innerJoin(lotes, eq(lotes.id, ventas.loteId))
-    .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
-    .leftJoin(cuentasBancarias, eq(cuentasBancarias.id, pagos.cuentaBancariaId))
-    .where(
-      and(
-        eq(pagos.estado, 'vigente'),
-        f.desde ? gte(pagos.fechaPago, f.desde) : undefined,
-        f.hasta ? lte(pagos.fechaPago, f.hasta) : undefined,
-        f.desarrolloId ? eq(desarrollos.id, f.desarrolloId) : undefined,
-      ),
-    )
-    .orderBy(asc(pagos.fechaPago))
-    .limit(5000)
+  const porDefecto90Dias = !f.desde && !f.hasta && !f.todoElHistorial
+  const hastaEfectivo = porDefecto90Dias ? hoyMx(ctx.ahora) : (f.hasta ?? null)
+  const desdeEfectivo = porDefecto90Dias ? restarDiasIso(hastaEfectivo!, 89) : (f.desde ?? null)
 
-  const porDia = new Map<string, { fecha: string; pagos: number; cajaCentavos: number; pasarelaCentavos: number; totalCentavos: number }>()
-  const porForma = new Map<(typeof pagos.$inferSelect)['formaPago'], { formaPago: (typeof pagos.$inferSelect)['formaPago']; pagos: number; montoCentavos: number }>()
-  const porCuentaMap = new Map<string, { cuentaNombre: string; banco: string; pagos: number; montoCentavos: number }>()
+  const condicion = and(
+    eq(pagos.estado, 'vigente'),
+    desdeEfectivo ? gte(pagos.fechaPago, desdeEfectivo) : undefined,
+    hastaEfectivo ? lte(pagos.fechaPago, hastaEfectivo) : undefined,
+    f.desarrolloId ? eq(desarrollos.id, f.desarrolloId) : undefined,
+  )
 
-  let montoTotalCentavos = 0
-  let cajaCentavos = 0
-  let pasarelaCentavos = 0
+  const totalMontoExpr = sql<string>`coalesce(sum(${pagos.montoCentavos}), 0)`
+  const pasarelaMontoExpr = sql<string>`coalesce(sum(${pagos.montoCentavos}) FILTER (WHERE ${pagos.origen} = 'pasarela'), 0)`
+  const cajaMontoExpr = sql<string>`coalesce(sum(${pagos.montoCentavos}) FILTER (WHERE ${pagos.origen} <> 'pasarela'), 0)`
+  const conteoExpr = sql<number>`count(*)::int`
 
-  for (const r of rows) {
-    montoTotalCentavos += r.montoCentavos
-    const esPasarela = r.origen === 'pasarela'
-    if (esPasarela) pasarelaCentavos += r.montoCentavos
-    else cajaCentavos += r.montoCentavos
+  const [resumenFilas, serieDesc, formaFilas, cuentaFilas] = await Promise.all([
+    ctx.db
+      .select({
+        totalPagos: conteoExpr,
+        montoTotalCentavos: totalMontoExpr,
+        cajaCentavos: cajaMontoExpr,
+        pasarelaCentavos: pasarelaMontoExpr,
+      })
+      .from(pagos)
+      .innerJoin(ventas, eq(ventas.id, pagos.ventaId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .where(condicion),
+    ctx.db
+      .select({
+        fecha: pagos.fechaPago,
+        pagos: conteoExpr,
+        cajaCentavos: cajaMontoExpr,
+        pasarelaCentavos: pasarelaMontoExpr,
+        totalCentavos: totalMontoExpr,
+      })
+      .from(pagos)
+      .innerJoin(ventas, eq(ventas.id, pagos.ventaId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .where(condicion)
+      .groupBy(pagos.fechaPago)
+      .orderBy(desc(pagos.fechaPago))
+      .limit(31),
+    ctx.db
+      .select({
+        formaPago: pagos.formaPago,
+        pagos: conteoExpr,
+        montoCentavos: totalMontoExpr,
+      })
+      .from(pagos)
+      .innerJoin(ventas, eq(ventas.id, pagos.ventaId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .where(condicion)
+      .groupBy(pagos.formaPago)
+      .orderBy(desc(totalMontoExpr)),
+    ctx.db
+      .select({
+        cuentaNombre: cuentasBancarias.nombre,
+        banco: cuentasBancarias.banco,
+        pagos: conteoExpr,
+        montoCentavos: totalMontoExpr,
+      })
+      .from(pagos)
+      .innerJoin(ventas, eq(ventas.id, pagos.ventaId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .leftJoin(cuentasBancarias, eq(cuentasBancarias.id, pagos.cuentaBancariaId))
+      .where(condicion)
+      .groupBy(cuentasBancarias.nombre, cuentasBancarias.banco)
+      .orderBy(desc(totalMontoExpr)),
+  ])
 
-    const d = porDia.get(r.fechaPago) ?? { fecha: r.fechaPago, pagos: 0, cajaCentavos: 0, pasarelaCentavos: 0, totalCentavos: 0 }
-    d.pagos++
-    d.totalCentavos += r.montoCentavos
-    if (esPasarela) d.pasarelaCentavos += r.montoCentavos
-    else d.cajaCentavos += r.montoCentavos
-    porDia.set(r.fechaPago, d)
-
-    const fp = porForma.get(r.formaPago) ?? { formaPago: r.formaPago, pagos: 0, montoCentavos: 0 }
-    fp.pagos++
-    fp.montoCentavos += r.montoCentavos
-    porForma.set(r.formaPago, fp)
-
-    const llaveCuenta = r.cuentaNombre ? `${r.cuentaNombre}::${r.banco ?? ''}` : 'Sin cuenta asignada'
-    const ct = porCuentaMap.get(llaveCuenta) ?? { cuentaNombre: r.cuentaNombre ?? 'Caja / Sin cuenta', banco: r.banco ?? 'Operación interna', pagos: 0, montoCentavos: 0 }
-    ct.pagos++
-    ct.montoCentavos += r.montoCentavos
-    porCuentaMap.set(llaveCuenta, ct)
-  }
-
+  const res = resumenFilas[0]
   return {
-    resumen: { totalPagos: rows.length, montoTotalCentavos, cajaCentavos, pasarelaCentavos },
-    serieDiaria: [...porDia.values()].slice(-31),
-    porFormaPago: [...porForma.values()].sort((a, b) => b.montoCentavos - a.montoCentavos),
-    porCuenta: [...porCuentaMap.values()].sort((a, b) => b.montoCentavos - a.montoCentavos),
+    resumen: {
+      totalPagos: Number(res?.totalPagos ?? 0),
+      montoTotalCentavos: Number(res?.montoTotalCentavos ?? 0),
+      cajaCentavos: Number(res?.cajaCentavos ?? 0),
+      pasarelaCentavos: Number(res?.pasarelaCentavos ?? 0),
+    },
+    serieDiaria: serieDesc
+      .reverse()
+      .map((d) => ({
+        fecha: d.fecha,
+        pagos: Number(d.pagos),
+        cajaCentavos: Number(d.cajaCentavos),
+        pasarelaCentavos: Number(d.pasarelaCentavos),
+        totalCentavos: Number(d.totalCentavos),
+      })),
+    porFormaPago: formaFilas.map((fp) => ({
+      formaPago: fp.formaPago,
+      pagos: Number(fp.pagos),
+      montoCentavos: Number(fp.montoCentavos),
+    })),
+    porCuenta: cuentaFilas.map((ct) => ({
+      cuentaNombre: ct.cuentaNombre ?? 'Caja / Sin cuenta',
+      banco: ct.banco ?? 'Operación interna',
+      pagos: Number(ct.pagos),
+      montoCentavos: Number(ct.montoCentavos),
+    })),
+    periodoAplicado: {
+      desde: desdeEfectivo,
+      hasta: hastaEfectivo,
+      porDefecto90Dias,
+    },
   }
 }
 

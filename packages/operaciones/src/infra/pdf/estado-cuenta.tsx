@@ -89,6 +89,7 @@ export interface DatosEstadoCuentaPdf {
   exigibleHoyCentavos: Centavos
   saldoTotalRestanteCentavos: Centavos
   saldoPendientePorFormalizarCentavos?: Centavos
+  pagadoTitularesAnterioresCentavos?: Centavos
   cuotasVencidas: number
   saldos: SaldoCuota[]
   pagos: {
@@ -127,6 +128,9 @@ export async function generarPdfEstadoCuenta(d: DatosEstadoCuentaPdf): Promise<U
     ['Precio pactado final', formatearMxn(d.precioCentavos)],
     ...(d.saldoPendientePorFormalizarCentavos && d.saldoPendientePorFormalizarCentavos > 0
       ? ([['Saldo por formalizar (plan de pagos)', formatearMxn(d.saldoPendientePorFormalizarCentavos)]] as [string, string][])
+      : []),
+    ...(d.pagadoTitularesAnterioresCentavos && d.pagadoTitularesAnterioresCentavos > 0
+      ? ([['Pagado por titulares anteriores', formatearMxn(d.pagadoTitularesAnterioresCentavos)]] as [string, string][])
       : []),
     ['Cuotas vencidas', `${d.cuotasVencidas}`],
   ]

@@ -19,7 +19,7 @@ import {
   sumarDias,
   sumarMesesAnclado,
 } from '@ruiz/dominio'
-import { and, desc, eq, or, sql } from 'drizzle-orm'
+import { and, desc, eq, exists, ilike, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { id, opcional, pesos, texto, textoLargo } from '../catalogo/esquemas'
 import { restriccionDe } from '../catalogo/lotes'
@@ -349,6 +349,9 @@ export async function listarCotizaciones(ctx: Contexto, filtro?: unknown): Promi
   const f = FiltroListarCotizaciones.parse(filtro ?? {})
   const actorId = idDelActor(ctx.actor) ?? ''
   const hoy = hoyMx(ctx.ahora)
+  const qRaw = f.busqueda?.trim()
+  const patron = qRaw ? `%${qRaw.replace(/[\\%_]/g, '\\$&')}%` : null
+  const nombreCotizadoExpr = sql<string>`concat_ws(' ', ${cotizaciones.nombreCliente}, ${cotizaciones.apellidoPaternoCliente}, ${cotizaciones.apellidoMaternoCliente})`
 
   const condiciones = [
     ...(alcance === 'propios' || f.soloMias ? [eq(cotizaciones.vendedorUsuarioId, actorId)] : []),
@@ -360,6 +363,16 @@ export async function listarCotizaciones(ctx: Contexto, filtro?: unknown): Promi
           ? [eq(cotizaciones.estado, f.estado)]
           : []),
     ...(f.loteId ? [eq(cotizaciones.loteId, f.loteId)] : []),
+    ...(patron
+      ? [
+          or(
+            sql`${nombreCotizadoExpr} ILIKE ${patron}`,
+            ilike(cotizaciones.telefonoCliente, patron),
+            ilike(cotizaciones.emailCliente, patron),
+            ilike(lotes.clave, patron),
+          ),
+        ]
+      : []),
   ]
 
   const filas = await ctx.db
@@ -379,41 +392,29 @@ export async function listarCotizaciones(ctx: Contexto, filtro?: unknown): Promi
     .orderBy(desc(cotizaciones.id))
     .limit(200)
 
-  const q = f.busqueda?.trim().toLowerCase() ?? ''
-
-  return filas
-    .map((r) => {
-      const c = r.cotizacion
-      const estadoDerivado: EstadoCotizacion = c.estado === 'vigente' && c.vigenciaHasta < hoy ? 'vencida' : c.estado
-      const clienteNombreCompleto = [c.nombreCliente, c.apellidoPaternoCliente, c.apellidoMaternoCliente].filter(Boolean).join(' ')
-      const selloDigital = calcularSelloComprobante({
-        tipo: 'cotizacion',
-        folioId: c.id,
-        referenciaId: c.loteId,
-        montoCentavos: c.precioFinalCentavos,
-        fechaISO: c.vigenciaHasta,
-        estado: String(c.engancheCentavos),
-      })
-      return {
-        ...c,
-        estado: estadoDerivado,
-        loteClave: r.loteClave,
-        loteEstadoActual: estadoEfectivoLote({ estado: r.loteEstado, bloqueadoHasta: r.loteBloqueadoHasta }, ctx.ahora),
-        desarrolloNombre: r.desarrolloNombre,
-        vendedorNombre: r.vendedorNombre,
-        clienteNombreCompleto,
-        selloDigital,
-      }
+  return filas.map((r) => {
+    const c = r.cotizacion
+    const estadoDerivado: EstadoCotizacion = c.estado === 'vigente' && c.vigenciaHasta < hoy ? 'vencida' : c.estado
+    const clienteNombreCompleto = [c.nombreCliente, c.apellidoPaternoCliente, c.apellidoMaternoCliente].filter(Boolean).join(' ')
+    const selloDigital = calcularSelloComprobante({
+      tipo: 'cotizacion',
+      folioId: c.id,
+      referenciaId: c.loteId,
+      montoCentavos: c.precioFinalCentavos,
+      fechaISO: c.vigenciaHasta,
+      estado: String(c.engancheCentavos),
     })
-    .filter((item) => {
-      if (!q) return true
-      return (
-        item.clienteNombreCompleto.toLowerCase().includes(q) ||
-        item.telefonoCliente.toLowerCase().includes(q) ||
-        (item.emailCliente ?? '').toLowerCase().includes(q) ||
-        item.loteClave.toLowerCase().includes(q)
-      )
-    })
+    return {
+      ...c,
+      estado: estadoDerivado,
+      loteClave: r.loteClave,
+      loteEstadoActual: estadoEfectivoLote({ estado: r.loteEstado, bloqueadoHasta: r.loteBloqueadoHasta }, ctx.ahora),
+      desarrolloNombre: r.desarrolloNombre,
+      vendedorNombre: r.vendedorNombre,
+      clienteNombreCompleto,
+      selloDigital,
+    }
+  })
 }
 
 export interface ResumenCarteraVendedor {
@@ -443,36 +444,104 @@ export async function obtenerCarteraVendedor(
   if (alcance === 'ninguno') throw new ErrorDePermiso('gestionar_cotizaciones')
   const soloMias = alcance === 'propios' ? true : (opciones?.soloMias ?? esVendedorRol(ctx.actor))
   const actorId = idDelActor(ctx.actor) ?? ''
+  const hoy = hoyMx(ctx.ahora)
+  const qRaw = opciones?.busqueda?.trim()
+  const patron = qRaw ? `%${qRaw.replace(/[\\%_]/g, '\\$&')}%` : null
+  const puedeVentas = alcanceDe(ctx.actor, 'ver_ventas') !== 'ninguno'
+  const vendedorVentasFiltro = alcanceDe(ctx.actor, 'ver_ventas') === 'propios' || soloMias ? actorId : null
+  const asignadoProspectosFiltro = alcanceDe(ctx.actor, 'atender_soporte') === 'propios' || soloMias ? actorId : null
 
-  const [cots, pros, clis, vts] = await Promise.all([
+  const nombreCotizadoExpr = sql<string>`concat_ws(' ', ${cotizaciones.nombreCliente}, ${cotizaciones.apellidoPaternoCliente}, ${cotizaciones.apellidoMaternoCliente})`
+  const nombreClienteVentasExpr = sql<string>`concat_ws(' ', ${clientes.nombre}, ${clientes.apellidoPaterno}, ${clientes.apellidoMaterno})`
+
+  const condCotKpi = and(
+    soloMias ? eq(cotizaciones.vendedorUsuarioId, actorId) : undefined,
+    patron
+      ? or(
+          sql`${nombreCotizadoExpr} ILIKE ${patron}`,
+          ilike(cotizaciones.telefonoCliente, patron),
+          ilike(cotizaciones.emailCliente, patron),
+          ilike(lotes.clave, patron),
+        )
+      : undefined,
+  )
+  const condProsKpi = and(
+    asignadoProspectosFiltro ? eq(prospectos.asignadoA, asignadoProspectosFiltro) : undefined,
+    patron
+      ? or(
+          ilike(prospectos.nombre, patron),
+          ilike(prospectos.email, patron),
+          ilike(prospectos.telefono, patron),
+          exists(
+            ctx.db
+              .select({ id: lotes.id })
+              .from(lotes)
+              .where(and(eq(lotes.id, prospectos.loteInteresId), ilike(lotes.clave, patron))),
+          ),
+        )
+      : undefined,
+  )
+  const condVentasKpi = and(
+    vendedorVentasFiltro ? eq(ventas.vendedorUsuarioId, vendedorVentasFiltro) : undefined,
+    patron ? or(sql`${nombreClienteVentasExpr} ILIKE ${patron}`, ilike(lotes.clave, patron)) : undefined,
+  )
+
+  const [cots, pros, clis, vts, kpiCotFilas, kpiProsFilas, kpiVentasFilas] = await Promise.all([
     listarCotizaciones(ctx, { soloMias, busqueda: opciones?.busqueda }),
-    listarProspectos(ctx, { busqueda: opciones?.busqueda }),
-    alcanceDe(ctx.actor, 'ver_clientes') !== 'ninguno' ? listarClientes(ctx, { busqueda: opciones?.busqueda }) : Promise.resolve([]),
-    alcanceDe(ctx.actor, 'ver_ventas') !== 'ninguno' ? listarVentas(ctx) : Promise.resolve([]),
+    listarProspectos(ctx, { busqueda: opciones?.busqueda, asignadoA: soloMias ? actorId : undefined }),
+    alcanceDe(ctx.actor, 'ver_clientes') !== 'ninguno'
+      ? listarClientes(ctx, { busqueda: opciones?.busqueda, vendedorUsuarioId: soloMias ? actorId : undefined })
+      : Promise.resolve([]),
+    puedeVentas
+      ? listarVentas(ctx, { busqueda: opciones?.busqueda, vendedorUsuarioId: soloMias ? actorId : undefined })
+      : Promise.resolve([]),
+    ctx.db
+      .select({
+        total: sql<number>`count(*)::int`,
+        vigentes: sql<number>`count(*) FILTER (WHERE ${cotizaciones.estado} = 'vigente' AND ${cotizaciones.vigenciaHasta} >= ${hoy})::int`,
+        montoVigente: sql<string>`coalesce(sum(${cotizaciones.precioFinalCentavos}) FILTER (WHERE ${cotizaciones.estado} = 'vigente' AND ${cotizaciones.vigenciaHasta} >= ${hoy}), 0)`,
+        convertidas: sql<number>`count(*) FILTER (WHERE ${cotizaciones.estado} = 'convertida_apartado')::int`,
+      })
+      .from(cotizaciones)
+      .innerJoin(lotes, eq(lotes.id, cotizaciones.loteId))
+      .where(condCotKpi),
+    ctx.db
+      .select({
+        activos: sql<number>`count(*) FILTER (WHERE ${prospectos.etapa} NOT IN ('ganado', 'descartado'))::int`,
+      })
+      .from(prospectos)
+      .where(condProsKpi),
+    puedeVentas
+      ? ctx.db
+          .select({
+            apartados: sql<number>`count(*) FILTER (WHERE ${ventas.estado} IN ('apartada', 'en_enganche'))::int`,
+            activasOLiquidadas: sql<number>`count(*) FILTER (WHERE ${ventas.estado} IN ('activa', 'liquidada'))::int`,
+          })
+          .from(ventas)
+          .innerJoin(clientes, eq(clientes.id, ventas.clienteId))
+          .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+          .where(condVentasKpi)
+      : Promise.resolve([{ apartados: 0, activasOLiquidadas: 0 }]),
   ])
 
-  const prospectosVisibles = soloMias ? pros.filter((p) => p.asignadoA === actorId) : pros
-  const clientesVisibles = soloMias ? clis.filter((c) => c.vendedorUsuarioId === actorId) : clis
-  const ventasVisibles = soloMias ? vts.filter((v) => v.vendedorUsuarioId === actorId) : vts
-
-  const cotVigentes = cots.filter((c) => c.estado === 'vigente')
-  const cotsConvertidas = cots.filter((c) => c.estado === 'convertida_apartado').length
-  const totalBaseConversion = cots.length
+  const kpiCot = kpiCotFilas[0]
+  const totalBaseConversion = Number(kpiCot?.total ?? 0)
+  const cotsConvertidas = Number(kpiCot?.convertidas ?? 0)
   const tasaConversionPct = totalBaseConversion > 0 ? Math.round((cotsConvertidas / totalBaseConversion) * 100) : 0
 
   return {
     kpis: {
-      prospectosActivos: prospectosVisibles.filter((p) => p.etapa !== 'ganado' && p.etapa !== 'descartado').length,
-      cotizacionesVigentes: cotVigentes.length,
-      montoCotizadoVigenteCentavos: cotVigentes.reduce((s, c) => s + c.precioFinalCentavos, 0),
-      apartadosVigentes: ventasVisibles.filter((v) => v.estado === 'apartada' || v.estado === 'en_enganche').length,
-      ventasActivasOLiquidadas: ventasVisibles.filter((v) => v.estado === 'activa' || v.estado === 'liquidada').length,
+      prospectosActivos: Number(kpiProsFilas[0]?.activos ?? 0),
+      cotizacionesVigentes: Number(kpiCot?.vigentes ?? 0),
+      montoCotizadoVigenteCentavos: Number(kpiCot?.montoVigente ?? 0),
+      apartadosVigentes: Number(kpiVentasFilas[0]?.apartados ?? 0),
+      ventasActivasOLiquidadas: Number(kpiVentasFilas[0]?.activasOLiquidadas ?? 0),
       tasaConversionPct,
     },
     cotizaciones: cots,
-    prospectos: prospectosVisibles,
-    clientes: clientesVisibles,
-    ventas: ventasVisibles,
+    prospectos: pros,
+    clientes: clis,
+    ventas: vts,
   }
 }
 

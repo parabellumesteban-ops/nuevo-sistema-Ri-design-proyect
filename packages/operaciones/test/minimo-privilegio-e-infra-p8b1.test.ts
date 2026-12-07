@@ -117,8 +117,8 @@ describe('P8-B1 — Minimo privilegio obligatorio ruiz_app (F-14), digests Docke
     const compose = await readFile(path.join(RAIZ, 'docker-compose.prod.yml'), 'utf8')
     // migrate exige APP_DB_PASSWORD sin condicion opcional
     expect(compose).toContain('if [ -z "$$APP_DB_PASSWORD" ]')
-    // admin y portal permiten archivo separado APP_ENV_FILE y blanquean credenciales privilegiadas
-    expect(compose).toContain('${APP_ENV_FILE:-.env}')
+    // admin y portal permiten archivo separado APP_ENV_FILE (con fallback .env o RUIZ_ENV_FILE) y blanquean credenciales privilegiadas
+    expect(compose).toContain('${APP_ENV_FILE:-')
     expect((compose.match(/DATABASE_URL_MIGRACIONES:\s*""/g) ?? []).length).toBeGreaterThanOrEqual(2)
     expect((compose.match(/POSTGRES_PASSWORD:\s*""/g) ?? []).length).toBeGreaterThanOrEqual(2)
     // pgbouncer autentica ruiz_app con APP_DB_PASSWORD y espera a migrate

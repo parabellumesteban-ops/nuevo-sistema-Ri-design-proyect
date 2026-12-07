@@ -184,7 +184,11 @@ export default async function Inicio() {
             {analitica ? (
               <div className="mt-5 border-t border-borde pt-4">
                 <GraficaColumnasSvg
-                  titulo="Actividad de cobro (últimos días registrados)"
+                  titulo={
+                    analitica.periodoAplicado.porDefecto90Dias
+                      ? `Actividad de cobro (últimos 90 días: ${analitica.periodoAplicado.desde} a ${analitica.periodoAplicado.hasta})`
+                      : 'Actividad de cobro (últimos días registrados)'
+                  }
                   columnas={analitica.serieDiaria.slice(-14).map((d) => ({
                     etiqueta: d.fecha.slice(5),
                     valorPrincipal: d.cajaCentavos,

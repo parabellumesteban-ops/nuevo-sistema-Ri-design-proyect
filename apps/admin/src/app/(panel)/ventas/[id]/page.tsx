@@ -41,6 +41,7 @@ import {
 } from '@/acciones/pagos'
 import { cancelarVentaAccion, extenderVigenciaVentaAccion } from '@/acciones/ventas'
 import { FormularioAccion } from '@/componentes/formulario-accion'
+import { SelectorClienteServidor } from '@/componentes/selector-cliente-servidor'
 import { contextoDe, requerirStaff } from '@/servidor/auth'
 import { oNoEncontrado } from '@/servidor/paginas'
 import { ETIQUETA_ESTADO_VENTA, ETIQUETA_TIPO_CUOTA, formatearFecha } from '../etiquetas'
@@ -100,7 +101,7 @@ export default async function PaginaVenta({ params }: { params: Promise<{ id: st
   const contratos = await listarContratosVenta(ctx, venta.id)
   const plantillas = puede(actor, 'generar_contrato') ? await listarPlantillasContrato(ctx) : []
   const traspasos = await listarTraspasos(ctx, { ventaId: venta.id })
-  const clientesDisponibles = puede(actor, 'traspasar_venta') ? await listarClientes(ctx) : []
+  const clientesDisponibles = puede(actor, 'traspasar_venta') ? await listarClientes(ctx, { soloActivos: true, limite: 50 }) : []
 
   const vigente = venta.estado !== 'cancelada' && venta.estado !== 'liquidada'
   const cobrosPendientes = verPagos && vigente ? await listarCobrosPendientesVenta(ctx, { ventaId: venta.id }) : []
@@ -697,18 +698,20 @@ export default async function PaginaVenta({ params }: { params: Promise<{ id: st
             <FormularioAccion accion={traspasarVentaAccion} textoBoton="Traspasar titular" className="grid gap-3 sm:grid-cols-3">
               <input type="hidden" name="ventaId" value={venta.id} />
               <Campo etiqueta="Nuevo titular" htmlFor="tras_cli">
-                <Seleccion id="tras_cli" name="clienteNuevoId" required defaultValue="">
-                  <option value="" disabled>
-                    Elige cliente destino
-                  </option>
-                  {clientesDisponibles
-                    .filter((c) => c.id !== venta.clienteId && c.estado === 'activo')
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombreCompleto} ({c.email ?? `#${c.id}`})
-                      </option>
-                    ))}
-                </Seleccion>
+                <SelectorClienteServidor
+                  id="tras_cli"
+                  name="clienteNuevoId"
+                  requerido
+                  clientesIniciales={clientesDisponibles.map((c) => ({
+                    id: c.id,
+                    nombreCompleto: c.nombreCompleto,
+                    telefono: c.telefono,
+                    email: c.email,
+                  }))}
+                  excluirClienteId={venta.clienteId}
+                  textoVacio="Elige cliente destino"
+                  mostrarDetalleCorreo
+                />
               </Campo>
               <Campo etiqueta="Fecha del traspaso" htmlFor="tras_fecha">
                 <Entrada id="tras_fecha" name="fecha" type="date" defaultValue={hoy} />

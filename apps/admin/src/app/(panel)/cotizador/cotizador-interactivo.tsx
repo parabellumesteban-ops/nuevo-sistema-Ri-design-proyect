@@ -9,8 +9,9 @@
 
 import { type FechaISO, calcularPlanDeVenta, formatearMxn, sumarMesesAnclado } from '@ruiz/dominio'
 import { Alerta, AreaTexto, Boton, Campo, Entrada, Seleccion, Tarjeta } from '@ruiz/ui'
-import { useActionState, useMemo, useState } from 'react'
-import { type EstadoCrearCotizacion, crearCotizacionAccion } from '@/acciones/cotizaciones'
+import { useActionState, useMemo, useRef, useState } from 'react'
+import { type EstadoCrearCotizacion, cargarLotesDisponiblesDesarrolloAccion, crearCotizacionAccion } from '@/acciones/cotizaciones'
+import { SelectorClienteServidor } from '@/componentes/selector-cliente-servidor'
 
 export interface DesarrolloCotizador {
   id: number
@@ -86,15 +87,19 @@ export function CotizadorInteractivo({
 }) {
   const [estado, accion, pendiente] = useActionState<EstadoCrearCotizacion, FormData>(accionCrearCotizacionEstado, {})
 
+  const [lotesCatalogo, setLotesCatalogo] = useState<LoteCotizador[]>(lotes)
+  const [cargandoLotesDev, setCargandoLotesDev] = useState(false)
+  const devFetchSeq = useRef(0)
+
   const desarrolloInicialId = lotes[0]?.desarrolloId ?? desarrollos[0]?.id ?? 0
   const [desarrolloId, setDesarrolloId] = useState<number>(desarrolloInicialId)
 
-  const lotesDelDesarrollo = useMemo(() => lotes.filter((l) => l.desarrolloId === desarrolloId), [lotes, desarrolloId])
-  const [loteIdSeleccionado, setLoteIdSeleccionado] = useState<number>(lotesDelDesarrollo[0]?.id ?? lotes[0]?.id ?? 0)
+  const lotesDelDesarrollo = useMemo(() => lotesCatalogo.filter((l) => l.desarrolloId === desarrolloId), [lotesCatalogo, desarrolloId])
+  const [loteIdSeleccionado, setLoteIdSeleccionado] = useState<number>(lotesDelDesarrollo[0]?.id ?? lotesCatalogo[0]?.id ?? 0)
 
   const loteActual = useMemo(
-    () => lotesDelDesarrollo.find((l) => l.id === loteIdSeleccionado) ?? lotesDelDesarrollo[0] ?? lotes.find((l) => l.id === loteIdSeleccionado) ?? null,
-    [lotesDelDesarrollo, lotes, loteIdSeleccionado],
+    () => lotesDelDesarrollo.find((l) => l.id === loteIdSeleccionado) ?? lotesDelDesarrollo[0] ?? lotesCatalogo.find((l) => l.id === loteIdSeleccionado) ?? null,
+    [lotesDelDesarrollo, lotesCatalogo, loteIdSeleccionado],
   )
   const desarrolloActual = useMemo(
     () => desarrollos.find((d) => d.id === (loteActual?.desarrolloId ?? desarrolloId)) ?? null,
@@ -157,7 +162,7 @@ export function CotizadorInteractivo({
     setTelefonoCliente(p.telefono ?? '')
     setEmailCliente(p.email.endsWith('.local') ? '' : p.email)
     if (p.loteInteresId) {
-      const l = lotes.find((x) => x.id === p.loteInteresId)
+      const l = lotesCatalogo.find((x) => x.id === p.loteInteresId)
       if (l) {
         setDesarrolloId(l.desarrolloId)
         setLoteIdSeleccionado(l.id)
@@ -165,11 +170,9 @@ export function CotizadorInteractivo({
     }
   }
 
-  function seleccionarCliente(idStr: string) {
-    setClienteId(idStr)
+  function seleccionarClienteObj(c: ClienteCotizador | null) {
+    setClienteId(c ? String(c.id) : '')
     setProspectoId('')
-    if (!idStr) return
-    const c = clientes.find((x) => String(x.id) === idStr)
     if (!c) return
     const dividido = dividirNombreProspecto(c.nombreCompleto)
     setNombreCliente(dividido.nombre)
@@ -179,7 +182,24 @@ export function CotizadorInteractivo({
     setEmailCliente(c.email ?? '')
   }
 
-  if (lotes.length === 0) {
+  function cambiarDesarrollo(nuevoDevId: number) {
+    setDesarrolloId(nuevoDevId)
+    const primeroLocal = lotesCatalogo.find((l) => l.desarrolloId === nuevoDevId)
+    if (primeroLocal) setLoteIdSeleccionado(primeroLocal.id)
+    const seq = ++devFetchSeq.current
+    setCargandoLotesDev(true)
+    void cargarLotesDisponiblesDesarrolloAccion(nuevoDevId)
+      .then((remotos) => {
+        if (devFetchSeq.current !== seq) return
+        setLotesCatalogo((prev) => [...prev.filter((x) => x.desarrolloId !== nuevoDevId), ...remotos])
+        if (!primeroLocal && remotos[0]) setLoteIdSeleccionado(remotos[0].id)
+      })
+      .finally(() => {
+        if (devFetchSeq.current === seq) setCargandoLotesDev(false)
+      })
+  }
+
+  if (lotesCatalogo.length === 0 && !cargandoLotesDev) {
     return (
       <Alerta tono="aviso">
         No hay lotes disponibles en este momento para cotizar. Libera o da de alta inventario en Desarrollos antes de generar nuevas cotizaciones.
@@ -224,12 +244,7 @@ export function CotizadorInteractivo({
               <Seleccion
                 id="cot_desarrollo"
                 value={String(desarrolloId)}
-                onChange={(e) => {
-                  const nuevoDevId = Number(e.target.value)
-                  setDesarrolloId(nuevoDevId)
-                  const primero = lotes.find((l) => l.desarrolloId === nuevoDevId)
-                  if (primero) setLoteIdSeleccionado(primero.id)
-                }}
+                onChange={(e) => cambiarDesarrollo(Number(e.target.value))}
               >
                 {desarrollos.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -404,14 +419,13 @@ export function CotizadorInteractivo({
 
               {clientes.length > 0 ? (
                 <Campo etiqueta="O vincular cliente existente" htmlFor="cot_cliente_pick">
-                  <Seleccion id="cot_cliente_pick" value={clienteId} onChange={(e) => seleccionarCliente(e.target.value)}>
-                    <option value="">Ninguno seleccionado</option>
-                    {clientes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombreCompleto}
-                      </option>
-                    ))}
-                  </Seleccion>
+                  <SelectorClienteServidor
+                    id="cot_cliente_pick"
+                    clientesIniciales={clientes}
+                    valorControlado={clienteId}
+                    textoVacio="Ninguno seleccionado"
+                    onSeleccionar={seleccionarClienteObj}
+                  />
                 </Campo>
               ) : null}
             </div>

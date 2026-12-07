@@ -209,6 +209,9 @@ export default async function PaginaPagos({
             <div>
               <h2 className="font-semibold">Recaudación diaria del periodo</h2>
               <p className="text-xs text-tenue">
+                {analitica.periodoAplicado.porDefecto90Dias
+                  ? `Últimos 90 días (${analitica.periodoAplicado.desde} a ${analitica.periodoAplicado.hasta}) · `
+                  : ''}
                 {analitica.resumen.totalPagos} pagos vigentes · Total{' '}
                 <strong className="cifra text-texto">{formatearMxn(analitica.resumen.montoTotalCentavos)}</strong>
               </p>

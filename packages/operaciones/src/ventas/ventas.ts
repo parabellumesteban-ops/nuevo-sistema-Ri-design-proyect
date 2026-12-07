@@ -21,7 +21,7 @@ import {
   validarTransicionVenta,
 } from '@ruiz/dominio'
 import type { ClienteQuentli } from '@ruiz/quentli'
-import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { id, opcional, pesos, texto } from '../catalogo/esquemas'
 import { restriccionDe } from '../catalogo/lotes'
@@ -481,41 +481,54 @@ export interface VentaEnLista {
 
 const nombreCliente = sql<string>`concat_ws(' ', ${clientes.nombre}, ${clientes.apellidoPaterno}, ${clientes.apellidoMaterno})`
 
-const EntradaListarVentas = z.strictObject({ clienteId: id.optional(), estado: z.enum(esquema.estadoVenta.enumValues).optional() })
+const EntradaListarVentas = z.strictObject({
+  clienteId: id.optional(),
+  vendedorUsuarioId: opcional(texto(120)),
+  estado: z.enum(esquema.estadoVenta.enumValues).optional(),
+  busqueda: opcional(texto(120)),
+})
 
-/** Con alcance "propios" (vendedor externo) solo salen de la base las ventas que él trajo. */
-export async function listarVentas(ctx: Contexto, entrada?: unknown): Promise<VentaEnLista[]> {
-  const filtro = EntradaListarVentas.parse(entrada ?? {})
-  const alcance = alcanceDe(ctx.actor, 'ver_ventas')
-  if (alcance === 'ninguno') throw new ErrorDePermiso('ver_ventas')
+const EntradaListarVentasPaginado = EntradaListarVentas.extend({
+  pagina: z.coerce.number().int().min(1).max(10_000).optional(),
+  porPagina: z.coerce.number().int().min(10).max(200).optional(),
+})
 
-  const filas = await ctx.db
-    .select({
-      id: ventas.id,
-      estado: ventas.estado,
-      formalizada: sql<boolean>`${ventas.formalizadaAt} IS NOT NULL`,
-      cliente: nombreCliente,
-      clienteId: ventas.clienteId,
-      vendedorUsuarioId: ventas.vendedorUsuarioId,
-      lote: lotes.clave,
-      desarrollo: desarrollos.nombre,
-      precioCentavos: ventas.precioCentavos,
-      createdAt: ventas.createdAt,
-    })
-    .from(ventas)
-    .innerJoin(clientes, eq(clientes.id, ventas.clienteId))
-    .innerJoin(lotes, eq(lotes.id, ventas.loteId))
-    .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
-    .where(
-      and(
-        alcance === 'propios' ? eq(ventas.vendedorUsuarioId, idDelActor(ctx.actor) ?? '') : undefined,
-        filtro.clienteId ? eq(ventas.clienteId, filtro.clienteId) : undefined,
-        filtro.estado ? eq(ventas.estado, filtro.estado) : undefined,
-      ),
-    )
-    .orderBy(desc(ventas.id))
-    .limit(200)
+export interface ContadoresVentas {
+  total: number
+  apartadasOEnganche: number
+  activas: number
+  liquidadas: number
+  canceladas: number
+}
 
+export interface VentasPaginadas {
+  ventas: VentaEnLista[]
+  totalFiltrado: number
+  pagina: number
+  porPagina: number
+  totalPaginas: number
+  contadores: ContadoresVentas
+}
+
+function escaparIlikeVentas(valor: string): string {
+  return valor.replace(/[\\%_]/g, '\\$&')
+}
+
+async function hidratarVentasEnLista(
+  ctx: Contexto,
+  filas: {
+    id: number
+    estado: Venta['estado']
+    formalizada: boolean
+    cliente: string
+    clienteId: number
+    vendedorUsuarioId: string | null
+    lote: string
+    desarrollo: string
+    precioCentavos: number
+    createdAt: Date
+  }[],
+): Promise<VentaEnLista[]> {
   const idsConCuenta = filas.map((v) => v.id)
   const cuentas = idsConCuenta.length > 0 ? await cargarEstadosCuentaEnLote(ctx.db, idsConCuenta, ctx.ahora) : []
   const mapaCuentas = new Map(cuentas.map((c) => [c.venta.id, c]))
@@ -548,6 +561,110 @@ export async function listarVentas(ctx: Contexto, entrada?: unknown): Promise<Ve
       plazoVencido: esActiva && (apartadoVencido || engancheVencido || cuotasVencidas),
     }
   })
+}
+
+function construirCondicionesVentas(
+  alcance: 'todos' | 'propios',
+  actorId: string,
+  filtro: z.infer<typeof EntradaListarVentas>,
+) {
+  const vendedorEfectivo = alcance === 'propios' ? actorId : (filtro.vendedorUsuarioId ?? null)
+  const q = filtro.busqueda?.trim()
+  const patron = q ? `%${escaparIlikeVentas(q)}%` : null
+  const folioNumerico = q && /^#?\d+$/.test(q) ? Number(q.replace(/^#/, '')) : null
+
+  const condicionAlcance = vendedorEfectivo ? eq(ventas.vendedorUsuarioId, vendedorEfectivo) : undefined
+  const condicionFiltros = and(
+    condicionAlcance,
+    filtro.clienteId ? eq(ventas.clienteId, filtro.clienteId) : undefined,
+    filtro.estado ? eq(ventas.estado, filtro.estado) : undefined,
+    patron
+      ? or(
+          folioNumerico !== null && Number.isSafeInteger(folioNumerico) ? eq(ventas.id, folioNumerico) : undefined,
+          sql`${nombreCliente} ILIKE ${patron}`,
+          ilike(lotes.clave, patron),
+          ilike(desarrollos.nombre, patron),
+        )
+      : undefined,
+  )
+  return { condicionAlcance, condicionFiltros }
+}
+
+/** Lista paginada de ventas con contadores globales calculados en SQL (`COUNT ... FILTER`, F-18). */
+export async function listarVentasPaginado(ctx: Contexto, entrada?: unknown): Promise<VentasPaginadas> {
+  const filtro = EntradaListarVentasPaginado.parse(entrada ?? {})
+  const alcance = alcanceDe(ctx.actor, 'ver_ventas')
+  if (alcance === 'ninguno') throw new ErrorDePermiso('ver_ventas')
+
+  const pagina = filtro.pagina ?? 1
+  const porPagina = filtro.porPagina ?? 50
+  const offset = (pagina - 1) * porPagina
+  const { condicionAlcance, condicionFiltros } = construirCondicionesVentas(alcance, idDelActor(ctx.actor) ?? '', filtro)
+
+  const [contFilas, totalFilas, filas] = await Promise.all([
+    ctx.db
+      .select({
+        total: sql<number>`count(*)::int`,
+        apartadasOEnganche: sql<number>`count(*) FILTER (WHERE ${ventas.estado} IN ('apartada', 'en_enganche'))::int`,
+        activas: sql<number>`count(*) FILTER (WHERE ${ventas.estado} = 'activa')::int`,
+        liquidadas: sql<number>`count(*) FILTER (WHERE ${ventas.estado} = 'liquidada')::int`,
+        canceladas: sql<number>`count(*) FILTER (WHERE ${ventas.estado} = 'cancelada')::int`,
+      })
+      .from(ventas)
+      .where(condicionAlcance),
+    ctx.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(ventas)
+      .innerJoin(clientes, eq(clientes.id, ventas.clienteId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .where(condicionFiltros),
+    ctx.db
+      .select({
+        id: ventas.id,
+        estado: ventas.estado,
+        formalizada: sql<boolean>`${ventas.formalizadaAt} IS NOT NULL`,
+        cliente: nombreCliente,
+        clienteId: ventas.clienteId,
+        vendedorUsuarioId: ventas.vendedorUsuarioId,
+        lote: lotes.clave,
+        desarrollo: desarrollos.nombre,
+        precioCentavos: ventas.precioCentavos,
+        createdAt: ventas.createdAt,
+      })
+      .from(ventas)
+      .innerJoin(clientes, eq(clientes.id, ventas.clienteId))
+      .innerJoin(lotes, eq(lotes.id, ventas.loteId))
+      .innerJoin(desarrollos, eq(desarrollos.id, lotes.desarrolloId))
+      .where(condicionFiltros)
+      .orderBy(desc(ventas.id))
+      .limit(porPagina)
+      .offset(offset),
+  ])
+
+  const totalFiltrado = Number(totalFilas[0]?.total ?? 0)
+  const cont = contFilas[0]
+  return {
+    ventas: await hidratarVentasEnLista(ctx, filas),
+    totalFiltrado,
+    pagina,
+    porPagina,
+    totalPaginas: Math.max(1, Math.ceil(totalFiltrado / porPagina)),
+    contadores: {
+      total: Number(cont?.total ?? 0),
+      apartadasOEnganche: Number(cont?.apartadasOEnganche ?? 0),
+      activas: Number(cont?.activas ?? 0),
+      liquidadas: Number(cont?.liquidadas ?? 0),
+      canceladas: Number(cont?.canceladas ?? 0),
+    },
+  }
+}
+
+/** Con alcance "propios" (vendedor externo) solo salen de la base las ventas que él trajo. */
+export async function listarVentas(ctx: Contexto, entrada?: unknown): Promise<VentaEnLista[]> {
+  const filtro = EntradaListarVentas.parse(entrada ?? {})
+  const res = await listarVentasPaginado(ctx, { ...filtro, pagina: 1, porPagina: 200 })
+  return res.ventas
 }
 
 export interface VentaDetalle {
