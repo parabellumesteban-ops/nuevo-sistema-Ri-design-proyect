@@ -69,7 +69,7 @@ El repositorio utiliza **pnpm workspaces + Turborepo** con separación estricta 
 
 ## 5. Observabilidad (`/api/salud`) y mapa de pruebas
 
-### Contrato de `/api/salud` (Portal y Admin)
+### Contrato de `/api/salud` y alertas operativas (Portal y Admin)
 Ambos servicios (`apps/portal/src/app/api/salud/route.ts` y `apps/admin/src/app/api/salud/route.ts`) delegan en `verificarSaludSistema` (`packages/operaciones/src/infra.ts`), respondiendo JSON con `Cache-Control: no-store` (`200` si `ok: true`, `503` si `db === 'error'`):
 
 ```json
@@ -80,11 +80,12 @@ Ambos servicios (`apps/portal/src/app/api/salud/route.ts` y `apps/admin/src/app/
   "latenciaDbMs": 3,
   "almacenamiento": "local | s3",
   "pasarelaConfigurada": true,
-  "timestamp": "2026-11-21T09:30:00.000Z"
+  "timestamp": "2026-12-07T09:30:00.000Z"
 }
 ```
 
-Cualquier fallo en `SELECT 1` o en tareas programadas (`apps/admin/src/servidor/cron.ts`) se registra mediante `logger.error` redactando secretos y datos personales (`packages/operaciones/src/infra/logger.ts`).
+- **Sonda *heartbeat* profunda (`GET /api/salud?profundo=1`, `F-26`):** agrega el bloque `profundo` (`respaldo`, `jobs`, `disco`, `eventosAtorados`, `cobrosEnRevision`, `conciliacionConDiferencias`) sin exponer PII ni secretos, protegible opcionalmente con `Authorization: Bearer $HEARTBEAT_SECRET`.
+- **Alertas SMTP deduplicadas (`packages/operaciones/src/infra/alertas.ts`):** los crons (`/api/cron/vencer-apartados` cada 15 min, `/api/cron/mantenimiento` diario) y `responderCron` (ante `401` o `500`) envían alertas por correo (`ALERTA_EMAIL` / `EMAIL_SOPORTE` / `admin`) con enfriamiento en `limites_peticiones` y folios `E-XXXXXX` sin datos personales (`F-13`, `F-26`).
 
 ### Mapa de suites para debugging por capas
 | Capa / Paquete | Archivos de prueba | Qué valida |
@@ -94,8 +95,8 @@ Cualquier fallo en `SELECT 1` o en tareas programadas (`apps/admin/src/servidor/
 | `@ruiz/quentli` | `packages/quentli/test/quentli.test.ts` | Cliente HTTP Quentli, firmas HMAC webhook y normalización de errores. |
 | `@ruiz/ui` | `packages/ui/test/ui.test.tsx` | Sin `style=` inline (CSP), invariantes `MapaLotes`, controles de formulario, `Boton` y `MedidorPassword`. |
 | `@ruiz/migracion` | `packages/migracion/test/migracion.test.ts` | Perfilado, idempotencia, cuadratura contable y cuarentena desde legado. |
-| `@ruiz/operaciones` | `test/{arquitectura-y-contratos,operaciones-cobertura-sistema,fases-cierre,pasarela-quentli,oleada1-bloqueantes,oleada2-endurecimiento,oleada25-estabilizacion,oleada3-operacion-admin,regresion/auditoria,...}.test.ts` | Contratos `leerEnv`, journal de migraciones (`0000`–`0014`), triggers Postgres (`audit_log`, `ventas_un_lote_vigente`), `/api/salud`, cuentas, cargos extra, reprocesos, rotación criptográfica `v1→v2`, ARCO/retención, S3 SigV4, pasarela Quentli, política de vigencias/saldos pendientes, resolución `en_revision`/observabilidad/audiencia CSV y respaldos CLI. |
-| E2E Playwright | `e2e/{acceso-staff,catalogo,ventas,cobranza-posventa,portal-pagos,fases-cierre}.spec.ts` | Flujos completos en navegador contra el build de producción (`next build` + `next start`). |
+| `@ruiz/operaciones` | `test/{arquitectura-y-contratos,personalizacion-y-gobierno,respaldos-seguros-p8,minimo-privilegio-e-infra-p8b1,alertas-salud-y-s3-p8b2,...}.test.ts` | Contratos `leerEnv`, journal de migraciones (`0000`–`0015`), 23 triggers Postgres, `/api/salud?profundo=1`, alertas SMTP, rol mínimo `ruiz_app`, respaldos streaming + S3/MinIO + hardlinks, personalización 360°/CMS, pasarela Quentli y auditoría de 6 frentes. |
+| E2E Playwright | `e2e/{acceso-staff,catalogo,ventas,cobranza-posventa,portal-pagos,fases-cierre,personalizacion-y-gobierno}.spec.ts` | 18 flujos completos en navegador contra el build de producción (`next build` + `next start`). |
 | Seguridad avanzada y respaldos | `packages/operaciones/test/seguridad-avanzada-y-respaldos.test.ts` | Anti-spoofing de IP, reto telefónico en invitación con quema a 3 intentos, revocación de sesión por cambio de correo, verificación SHA-256 en disco, anti-acaparamiento de lotes y `auditarIntegridadSistema`. |
 | Cotizador, cartera y blindaje contable | `packages/operaciones/test/cotizador-cartera-e-integridad.test.ts` | `llaveIdempotencia`, bloqueo de sobrepago total y `pagos_referencia_bancaria_unica`, trigger SQL `aplicaciones_sin_sobrepago_capital_chk`, sellos HMAC-SHA256 en recibos y cotizaciones, aislamiento RBAC por vendedor y auditoría integral de 6 frentes. |
 | Producción autónoma, soberanía y anti-filtración | `packages/operaciones/test/{fase1-produccion-seguridad,soberania-y-antifiltracion}.test.ts` | Endurecimiento de `Caddyfile` y `docker-compose.prod.yml` (`scale` PgBouncer + `minio`), respaldos cifrados portátiles `RUIZBK1` (`.ruizbackup.enc`), cifrado en reposo `RUIZDOC1` en `.storage`/MinIO con rotación `v1→v2`, verificación `pnpm prod:check`, freno + `alerta_exfiltracion` y custodia PDF. |
@@ -106,7 +107,7 @@ Cualquier fallo en `SELECT 1` o en tareas programadas (`apps/admin/src/servidor/
 
 ### Cotizador patrimonial y cartera por vendedor (`/cotizador`)
 - **Migración (`packages/db/migraciones/0012_cotizaciones_y_blindaje_pagos.sql`):** crea la tabla inmutable `cotizaciones` con triggers `cotizaciones_auditar` y `cotizaciones_sin_borrado`, agrega `enganche_propuesto_centavos` y `plazo_meses_propuesto` a `ventas` para prellenar la formalización, añade `llave_idempotencia` + `pagos_referencia_bancaria_unica` en `pagos` y activa el trigger diferido `aplicaciones_sin_sobrepago_capital_chk` (`verificar_no_sobrepago_cuota`).
-- **RBAC (`gestionar_cotizaciones`, `aprobar_extension_vigencia`, `desbloquear_lote`):** 36 capacidades en `@ruiz/auth` y `docs/matriz-permisos.md` (`vendedor_externo` con alcance estrictamente `propios` en cotizaciones y `prospectos.ts`; `desbloquear_lote` y `aprobar_extension_vigencia` restringidos exclusivamente a `admin`).
+- **RBAC (`gestionar_cotizaciones`, `aprobar_extension_vigencia`, `desbloquear_lote`, `gestionar_configuracion_sistema`, `gestionar_contenido_portal`, `ver_auditoria_catalogo`):** 39 capacidades en `@ruiz/auth` y `docs/matriz-permisos.md` (`vendedor_externo` con alcance estrictamente `propios` en cotizaciones y `prospectos.ts`; `desbloquear_lote` y `aprobar_extension_vigencia` restringidos exclusivamente a `admin`).
 - **Operaciones (`packages/operaciones/src/ventas/cotizaciones.ts`):** `simularCotizacionLote`, `crearCotizacion`, `listarCotizaciones`, `obtenerCarteraVendedor`, `convertirCotizacionEnApartado`, `descartarCotizacion` y `generarCotizacionPdf` (PDF foliado en `infra/pdf/cotizacion-lote.tsx` con sello HMAC-SHA256).
 
 ### Blindaje de pagos, sellos digitales HMAC y respaldos (`3-2-1-1-0`)
@@ -131,13 +132,17 @@ pnpm typecheck       # TypeScript strict + next typegen en los 10 workspaces
 pnpm test            # Vitest (unitarias + integración sobre PostgreSQL + mock Quentli)
 pnpm build           # Compilación de producción (@ruiz/portal y @ruiz/admin)
 pnpm db:seed         # Recrea datos demo locales (solo NODE_ENV !== 'production')
-pnpm test:e2e        # Build + Seed + suite Playwright completa (17 pruebas)
-pnpm prod:check      # Verificador pre-salida de entorno, infra y último respaldo (--estricto)
-pnpm backup:run      # Respaldo verificado (pg_dump + .storage + manifiesto HMAC)
+pnpm test:e2e        # Build + Seed + suite Playwright completa (18 pruebas)
+pnpm prod:check      # Verificador pre-salida de entorno, infra, rol ruiz_app en vivo y último respaldo (--estricto)
+pnpm backup:run      # Respaldo verificado (pg_dump + .storage con hardlinks o S3/MinIO + manifiesto HMAC)
 pnpm backup:verify   # Verifica firma HMAC, hashes SHA-256 y pg_restore --list
-pnpm backup:export   # Paquete portátil cifrado AES-256-GCM (.ruizbackup.enc + .sha256)
-pnpm backup:import   # Descifra y valida .ruizbackup.enc en .backups/
+pnpm backup:export   # Paquete portátil cifrado en streaming AES-256-GCM (.ruizbackup.enc + .sha256)
+pnpm backup:import   # Descifra y valida en streaming .ruizbackup.enc en .backups/
 pnpm migrate:legacy -- --ayuda   # CLI de migración segura desde PostgreSQL legado
 ```
 
-*(Nota: siguen documentados como diferidos por decisión de negocio las 21 celdas `⚠` de `docs/matriz-permisos.md`, `RETENCION_MESES_INACTIVIDAD` en `.env.example`, `/noticias` y `ETAPAS_CONSOLIDADAS` estáticos y el commit/remoto Git.)*
+### Personalización 360°, CMS del Portal y Plan de Remediación (Nov–Dic 2026)
+- **Migración `0015_personalizacion_y_gobierno.sql` (100 % completada):** `/configuracion` (9 pestañas con versionado y *rollback*), ficha 360° de desarrollos (borrador, clonado, *checklist*, simulador, *override* financiero), CMS dinámico (`/noticias`, `bloques_portal`), biblioteca `medios_publicos` sin EXIF (`/api/medios/[id]`), `avisos_privacidad` inmutables y `politica_snapshot` en ventas.
+- **Plan de corrección tras revisión independiente (`docs/plan-correccion-hallazgos-2026-11.md`):** paquetes **`P0`**, **`P5`** y **`P8`** cerrados al 100 %, más hallazgos graves corregidos en `P1`, `P2`, `P3`, `P7` y `P10`.
+
+*(Nota: siguen pendientes de aprobación de Dirección/Legal las 21 celdas `⚠` de `docs/matriz-permisos.md` y el plazo `RETENCION_MESES_INACTIVIDAD`; consulta los ADRs en [`docs/decisiones/README.md`](./decisiones/README.md) y el seguimiento en [`docs/plan-correccion-hallazgos-2026-11.md`](./plan-correccion-hallazgos-2026-11.md).)*

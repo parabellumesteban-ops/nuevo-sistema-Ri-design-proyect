@@ -155,7 +155,22 @@ export function evaluarEntornoProduccion(envMap, { estricto = false } = {}) {
       agregar(nivelProd, 'storage_url_secret', 'Define STORAGE_URL_SECRET dedicado (>= 32 caracteres) para firmar descargas locales.')
     }
   } else if (storageProvider === 's3') {
-    agregar('OK', 'storage_s3', 'Almacenamiento S3/MinIO seleccionado.')
+    const faltantesS3 = [
+      'STORAGE_S3_ENDPOINT',
+      'STORAGE_S3_REGION',
+      'STORAGE_S3_BUCKET',
+      'STORAGE_S3_ACCESS_KEY_ID',
+      'STORAGE_S3_SECRET_ACCESS_KEY',
+    ].filter((k) => !(envMap[k] ?? '').trim())
+    if (faltantesS3.length > 0) {
+      agregar(
+        'FALLO',
+        'storage_s3_incompleto',
+        `STORAGE_PROVIDER=s3 incompleto para operación y respaldo de objetos (M-49); faltan: ${faltantesS3.join(', ')}.`,
+      )
+    } else {
+      agregar('OK', 'storage_s3', 'Almacenamiento S3/MinIO configurado con las 5 credenciales requeridas para operación y respaldo.')
+    }
   } else {
     agregar('FALLO', 'storage_invalido', `STORAGE_PROVIDER inválido: "${storageProvider}".`)
   }

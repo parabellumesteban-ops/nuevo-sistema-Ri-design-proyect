@@ -2,6 +2,23 @@
 
 Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.1.0] - 2026-12-07
+
+### Personalización 360°, CMS del Portal y Gobierno Legal/Financiero
+- Migración `0015_personalizacion_y_gobierno.sql`: el esquema evoluciona a **44 tablas**, **16 migraciones** (`0000`–`0015`) y **23 triggers inmutables** (`avisos_privacidad_texto_inmutable`, `avisos_privacidad_sin_borrado`, `medios_publicos_sin_borrado`, `configuracion_sistema_sin_borrado`).
+- Ampliación de la matriz RBAC a **39 capacidades** (`gestionar_configuracion_sistema`, `gestionar_contenido_portal`, `ver_auditoria_catalogo`).
+- Consola `/configuracion` (9 pestañas con versionado y *rollback*), ficha 360° de desarrollos (borrador, clonado, *checklist*, simulador y *override* financiero), `medios_publicos` con limpieza de metadatos EXIF/XMP/tEXt y endpoint `/api/medios/[id]`, CMS tipado (`/noticias` y `bloques_portal`), `avisos_privacidad` inmutables, `politica_snapshot` congelado al formalizar ventas y `DiffAuditoria` en `/bitacora`.
+
+### Correcciones del Plan Maestro (`P0`, `P5`, `P8` completos + avances `P1`, `P2`, `P3`, `P7`, `P10`)
+- **Cobranza, ventas y seguridad de cuentas (`F-01`, `F-02`, `F-03`, `F-04`, `F-10`, `F-20`, `M-03`, `M-08`):** orden de cobro por antigüedad con convenio (`D1`), bloqueo de cargos extra con fecha pasada (`D2`), bloqueo de cancelación de pagos en cuotas reemplazadas por convenio, idempotencia concurrente en ventanilla con cuenta/referencia obligatorias en transferencia/depósito/cheque, desvinculación segura de cuenta del portal al editar correo de cliente, congelamiento de precio y descuento en cotizaciones vigentes (`D3`) y corrección de montos en letras para contratos.
+- **Privacidad en logs y crons resilientes (`F-13`, `F-15`, `F-16`, `M-35`):** redacción de parámetros SQL/PII en Pino y `instrumentation.ts` con folios `E-XXXXXX` para tickets, candado transaccional `pg_advisory_xact_lock` anti-solapamiento en crons, recorrido paginado por cursor (`recorrerPorPaginas`), aislamiento de fallos por convenio y estado `parcial` en `job_runs`.
+- **Infraestructura, respaldos y alertas operativas (`P8` 100 % completado — `F-14`, `F-22`–`F-26`, `M-46`–`M-50`):**
+  - Exportación/importación `.ruizbackup.enc` en *streaming* sin tope en memoria de 512 MiB (`RUIZBK1`), verificación de espacio libre (`statfs`), separación de estado y *backoff* exponencial (máx. 3 intentos/día) en `deploy/cron-runner.mjs`, restauración protegida (`--confirmar-restauracion --confirmar-bd <bd>`, respaldo previo automático en `.backups/pre-restore/` y base temporal atómica), respaldo y restauración nativos de objetos `STORAGE_PROVIDER=s3` (MinIO) y deduplicación por *hardlinks* en respaldos locales.
+  - Política `D9` activa por defecto (`BACKUP_AUTO_EXPORT=true`, `prod:check --estricto`), rol mínimo `ruiz_app` obligatorio en producción (con `REVOKE CREATE, TEMPORARY ON DATABASE`, blanqueo de credenciales privilegiadas en `admin`/`portal`, `pgbouncer` con `ruiz_app` y verificación en vivo de privilegios SQL).
+  - Imágenes Docker fijadas por digest `@sha256:`, publicación versionada en `ghcr.io` desde `release.yml`, Dependabot `docker-compose`, drop-in SSH `01-ruiz-hardening.conf` validado con `sshd -T` y UFW previo a recarga.
+  - Alertas operativas deduplicadas por SMTP (`ALERTA_EMAIL`, enfriamiento en `limites_peticiones`), auditoría de `401` en `/api/cron/*`, *heartbeat* `GET /api/salud?profundo=1` (`HEARTBEAT_SECRET` opcional) y monitoreo de antigüedad de respaldo (> 26 h) y disco (≥ 80 %) en `/integridad`.
+- **Seguridad de dependencias y gobernanza (`M-64`, `M-65`, `F-34` doc):** actualizado `fast-xml-parser` (`GHSA-7cfw-w2rf-f3jc`, `0` vulnerabilidades en `pnpm audit --prod`), creados ADRs en `docs/decisiones/` y sincronizada toda la documentación del repositorio.
+
 ## [1.0.1] - 2026-11-28
 
 ### CI/CD, seguridad de cadena de suministro y repositorio

@@ -11,12 +11,16 @@ import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { puede } from '@ruiz/auth'
 import {
+  UMBRAL_DISCO_ALERTA_PCT,
+  UMBRAL_RESPALDO_ATRASADO_HORAS,
   auditarIntegridadSistema,
   contarAlertasExfiltracionRecientes,
   infra,
+  inspeccionarEstadoRespaldosLocal,
   listarEventosPasarela,
   listarIncidenciasMigracion,
   listarJobRuns,
+  medirEstadoDiscoRespaldos,
   resolverDirectorioAlmacenamiento,
 } from '@ruiz/operaciones'
 import { Alerta, Boton, Campo, EncabezadoSeccion, Entrada, Insignia, Seleccion, Tarjeta } from '@ruiz/ui'
@@ -112,9 +116,12 @@ export default async function PaginaIntegridad({
   const puedeResolverMigracion = puede(actor, 'administrar_usuarios')
 
   const ctx = await contextoDe(actor)
-  const [reporte, respaldo, jobs, eventos, incidencias, alertasSeguridad] = await Promise.all([
+  const dirRespaldos = resolverDirRespaldos()
+  const [reporte, respaldo, estadoRespaldos, disco, jobs, eventos, incidencias, alertasSeguridad] = await Promise.all([
     auditarIntegridadSistema(ctx, infra().almacenamiento),
     leerUltimoRespaldo(),
+    inspeccionarEstadoRespaldosLocal(dirRespaldos),
+    medirEstadoDiscoRespaldos(dirRespaldos),
     listarJobRuns(ctx, tab === 'crons' ? { estado: estadoJob, limite: 80 } : { limite: 20 }),
     listarEventosPasarela(ctx, tab === 'pasarela' ? { soloPendientes, limite: 80 } : { limite: 20 }),
     listarIncidenciasMigracion(ctx, tab === 'migracion' ? { severidad, soloPendientes, limite: 120 } : { limite: 20 }),
@@ -253,14 +260,46 @@ export default async function PaginaIntegridad({
                   Ejecución CLI recomendada: <code className="font-mono">pnpm backup:run</code> y verificación estructural con <code className="font-mono">pnpm backup:verify</code>.
                 </p>
               </div>
-              <Insignia tono={!respaldo ? 'aviso' : respaldo.firmaValida && respaldo.dumpPresente ? 'exito' : 'peligro'}>
-                {!respaldo
-                  ? 'Sin respaldos locales'
-                  : respaldo.firmaValida && respaldo.dumpPresente
-                    ? 'Manifiesto verificado'
-                    : 'Manifiesto inválido o incompleto'}
-              </Insignia>
+              <div className="flex flex-wrap items-center gap-2">
+                {disco.usadoPct !== null ? (
+                  <Insignia tono={disco.alerta ? 'peligro' : 'neutro'}>
+                    Disco: {disco.usadoPct} %{disco.alerta ? ` (≥ ${UMBRAL_DISCO_ALERTA_PCT} %)` : ''}
+                  </Insignia>
+                ) : null}
+                <Insignia
+                  tono={
+                    !respaldo
+                      ? 'aviso'
+                      : !respaldo.firmaValida || !respaldo.dumpPresente
+                        ? 'peligro'
+                        : !estadoRespaldos.alDia
+                          ? 'aviso'
+                          : 'exito'
+                  }
+                >
+                  {!respaldo
+                    ? 'Sin respaldos locales'
+                    : !respaldo.firmaValida || !respaldo.dumpPresente
+                      ? 'Manifiesto inválido o incompleto'
+                      : !estadoRespaldos.alDia
+                        ? `Respaldo atrasado (${estadoRespaldos.antiguedadHoras ?? '?'} h > ${UMBRAL_RESPALDO_ATRASADO_HORAS} h)`
+                        : 'Manifiesto verificado y al día'}
+                </Insignia>
+              </div>
             </div>
+
+            {estadoRespaldos.ultimoErrorRunner ? (
+              <Alerta tono="error" className="mt-4">
+                <strong>Error reciente en el planificador de respaldos ({estadoRespaldos.ultimoErrorRunner.etapa}):</strong>{' '}
+                {estadoRespaldos.ultimoErrorRunner.mensaje} ({estadoRespaldos.ultimoErrorRunner.ocurridoAt})
+              </Alerta>
+            ) : null}
+
+            {disco.alerta ? (
+              <Alerta tono="error" className="mt-4">
+                <strong>Alerta de espacio en disco:</strong> el volumen de respaldos supera el {UMBRAL_DISCO_ALERTA_PCT} % ({disco.usadoPct} % ocupado).
+              </Alerta>
+            ) : null}
 
             {respaldo ? (
               <dl className="mt-4 grid gap-3 sm:grid-cols-4 text-xs">

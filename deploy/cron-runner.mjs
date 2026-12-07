@@ -8,7 +8,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -201,6 +201,30 @@ function guardarEstadoCron(rutaEstado, ultimoEjecutado) {
   }
 }
 
+function registrarErrorRunnerRespaldo(rutaEstado, etapa, mensaje, ahora) {
+  if (!rutaEstado) return
+  try {
+    const rutaError = path.join(path.dirname(rutaEstado), '.ultimo-error-respaldo.json')
+    writeFileSync(
+      rutaError,
+      `${JSON.stringify({ ocurridoAt: ahora.toISOString(), etapa, mensaje: String(mensaje).slice(0, 240) }, null, 2)}\n`,
+      'utf8',
+    )
+  } catch {
+    // Mejor esfuerzo sin detener el planificador.
+  }
+}
+
+function limpiarErrorRunnerRespaldo(rutaEstado) {
+  if (!rutaEstado) return
+  try {
+    const rutaError = path.join(path.dirname(rutaEstado), '.ultimo-error-respaldo.json')
+    if (existsSync(rutaError)) rmSync(rutaError, { force: true })
+  } catch {
+    // Mejor esfuerzo.
+  }
+}
+
 let cicloEnEjecucion = false
 
 /**
@@ -257,6 +281,7 @@ export async function ejecutarRespaldoYExportacionCiclo({
       const intentos = registrarFalloTareaDiaria(ahora, ultimoEjecutado, CLAVE_ESTADO_RESPALDO)
       guardarEstadoCron(rutaEstado, ultimoEjecutado)
       const msg = e instanceof Error ? e.message : String(e)
+      registrarErrorRunnerRespaldo(rutaEstado, CLAVE_ESTADO_RESPALDO, msg, ahora)
       resultado.errorRespaldo = msg
       console.error(`[cron-runner] Error ejecutando ${CLAVE_ESTADO_RESPALDO} (intento ${intentos}/${maxIntentosDia}):`, msg)
       return resultado
@@ -305,6 +330,7 @@ export async function ejecutarRespaldoYExportacionCiclo({
         )
         ultimoEjecutado.set(CLAVE_ESTADO_EXPORT, ahora.getTime())
         limpiarFallosTareaDiaria(ultimoEjecutado, CLAVE_ESTADO_EXPORT)
+        limpiarErrorRunnerRespaldo(rutaEstado)
         guardarEstadoCron(rutaEstado, ultimoEjecutado)
         resultado.exportEjecutado = true
         console.info(`[cron-runner] ${CLAVE_ESTADO_EXPORT} exportación cifrada portátil OK`)
@@ -312,10 +338,13 @@ export async function ejecutarRespaldoYExportacionCiclo({
         const intentos = registrarFalloTareaDiaria(ahora, ultimoEjecutado, CLAVE_ESTADO_EXPORT)
         guardarEstadoCron(rutaEstado, ultimoEjecutado)
         const msg = e instanceof Error ? e.message : String(e)
+        registrarErrorRunnerRespaldo(rutaEstado, CLAVE_ESTADO_EXPORT, msg, ahora)
         resultado.errorExport = msg
         console.error(`[cron-runner] Error ejecutando ${CLAVE_ESTADO_EXPORT} (intento ${intentos}/${maxIntentosDia}):`, msg)
       }
     }
+  } else if (!exportActivo && resultado.respaldoEjecutado) {
+    limpiarErrorRunnerRespaldo(rutaEstado)
   }
 
   return resultado

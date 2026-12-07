@@ -1,24 +1,24 @@
-# Auditoría Integral y Calificación del Proyecto (`ruiz-v2`)
+# Auditoría de Estado Actual y Evidencia Verificable (`ruiz-v2`)
 
-**Fecha de auditoría inicial:** 23 de noviembre de 2026 (`8.9 / 10` — línea base previa a remediación)  
-**Última actualización verificada:** 28 de noviembre de 2026 (post-Oleadas 1–3, Fase 1 productiva, soberanía/anti-filtración y ensayos reales en Docker con PgBouncer + MinIO + respaldos cifrados)
+**Fecha de auditoría inicial:** 23 de noviembre de 2026  
+**Última actualización verificada:** 7 de diciembre de 2026 (post-Personalización 360°/CMS `0015`, revisión independiente del 29 nov y cierre completo de `P0`, `P5` y `P8` — `M-65`)
 
 ---
 
 ## 1. Resumen Ejecutivo y Estado Actual Verificado
 
-**Estado técnico del repositorio: `9.8 / 10` (Release Candidate 100 % autoalojado con commit limpio en `main`, `0` vulnerabilidades totales en `pnpm audit --prod` y ensayos reales de PgBouncer/MinIO/respaldos cifrados; pendiente solo de firmas en [`docs/checklist-aprobacion-direccion.md`](./checklist-aprobacion-direccion.md), sandbox real de Quentli y puesta en marcha física).**
+> **Nota metodológica (`M-65`):** La calificación autoevaluada anterior (`9.8 / 10`) fue retirada tras la revisión independiente del 29 de noviembre de 2026 ([`docs/hallazgos-revision-independiente-2026-11.md`](./hallazgos-revision-independiente-2026-11.md)). El estado real y la hoja de ruta para salir a producción se gobiernan por métricas verificables en CI/local y por el avance por paquete en [`docs/plan-correccion-hallazgos-2026-11.md`](./plan-correccion-hallazgos-2026-11.md).
 
-Todas las brechas técnicas críticas y altas detectadas en la auditoría inicial del 23 nov 2026 (`P0-1` local, `P0-2`, `P0-3`, `P0-4`, `P1-1`, `P1-2`, `P1-3`, `P1-4`, `P2-1`, `P2-2`) fueron **cerradas y verificadas con pruebas automatizadas sobre PostgreSQL 17 real, contenedores vivos de PgBouncer/MinIO y Playwright en build de producción**.
+**Estado técnico verificado al 7 dic 2026:** monorepo compilando y pasando **456/456 pruebas Vitest** sobre PostgreSQL 17 real, **18/18 Playwright E2E** sobre build de producción, **10/10 `typecheck --force`**, **`0` advertencias ESLint**, **`0` hallazgos `git:check`** y **`0` vulnerabilidades en `pnpm audit --prod`**. Los paquetes **`P0`**, **`P5`** y **`P8`** están **100 % terminados**; siguen abiertos los paquetes técnicos `P6`, resto de `P1/P2/P3/P7/P10`, pruebas finales de `P11`, más los dos paquetes bloqueados por insumos externos (**`P4` sandbox Quentli** y **`P9` copia de BD legada**). *(Por decisión del 29 nov 2026 registrada en [`ADR-0002`](./decisiones/0002-decisiones-negocio-revision-2026-11.md), el repositorio en GitHub permanece público temporalmente hasta cerrar la remediación y pasará a privado/organización antes de operar con datos reales.)*
 
-| Dimensión evaluada | Nota inicial (23 nov) | Nota actual (28 nov) | Evidencia verificada |
-|---|---:|---:|---|
-| **1. Arquitectura y dominio financiero** | 9.7 / 10 | **9.8 / 10** | ESLint `0` errores/`0` warnings, `10/10` typecheck, centavos enteros, política solo-personal libera terrenos y solo-`admin` vigencias/desbloqueos. |
-| **2. Modelo de datos e integridad PostgreSQL** | 9.2 / 10 | **9.8 / 10** | 39 tablas, 15 archivos de migración (`0000`–`0014`) con snapshots íntegros (`drizzle-kit check` OK), **19 triggers inmutables** activos, rol `ruiz_app` automatizado en `migrate` y validado en vivo tras PgBouncer, auditoría 6/6 en `/integridad`. |
-| **3. Seguridad, criptografía, RBAC y anti-filtración** | 9.1 / 10 | **9.9 / 10** | Better Auth aislado sin `cookieCache`, 2FA obligatorio en staff, AES-256-GCM en PII y en archivos de `.storage`/MinIO (`RUIZDOC1` con AAD por ruta), CLI `pnpm privacidad:recifrar` / `pnpm docs:recifrar` + rotación en `/api/cron/mantenimiento`, umbrales anti-filtración calibrables (`ANTIFILTRACION_*`) + `alerta_exfiltracion` y pie de custodia en PDFs internos. |
-| **4. Pruebas y calidad automatizada** | 9.2 / 10 | **9.9 / 10** | **369/369 pruebas Vitest** (6/6 paquetes, 41 archivos) sobre PostgreSQL 17 real (`0` fallos, `0` omitidas) + **17/17 Playwright E2E** sobre compilación de producción + **`pnpm audit --prod` en 0 vulnerabilidades totales**. |
-| **5. Infraestructura autónoma y escalabilidad propia** | 7.4 / 10 | **9.8 / 10** | `docker-compose.prod.yml` + `docker-compose.scale.yml` endurecidos (perfiles `tls`, `ops`, `minio` con `cgr.dev/chainguard/minio:latest` y `scale` con PgBouncer — ambos probados en contenedores reales), `deploy/Caddyfile` validado en `caddy:2-alpine`, ciclo completo `backup:run` → `backup:export` → `backup:import` ensayado en vivo, `endurecer-servidor-linux.sh`, `sincronizar-respaldos-externos.sh`, `pnpm prod:check` y repositorio limpio en `main` (`RuizOS`). |
-| **6. Documentación técnica y operativa** | 8.2 / 10 | **9.8 / 10** | Manual técnico sincronizado, guía operativa, runbook maestro [`guia-despliegue-autonomo-y-escalabilidad.md`](./guia-despliegue-autonomo-y-escalabilidad.md) y cuestionario ejecutivo [`checklist-aprobacion-direccion.md`](./checklist-aprobacion-direccion.md). |
+| Dimensión verificada | Estado al 7 dic 2026 | Evidencia verificable |
+|---|---|---|
+| **1. Arquitectura y dominio financiero** | En remediación (`P1` parcial) | ESLint `0` errores/`0` warnings, `10/10` typecheck, `F-01`/`M-03` cerrados en `main`; pendientes regla `D7/D7b`, `M-01`, `M-02`, `M-04`, `M-05`. |
+| **2. Modelo de datos e integridad PostgreSQL** | Sólido (`0000`–`0015`) | **44 tablas**, **16 migraciones** con snapshots íntegros (`drizzle-kit check` OK), **23 triggers inmutables**, rol mínimo `ruiz_app` obligatorio y probado en vivo (`F-14`). |
+| **3. Seguridad, criptografía, RBAC y privacidad** | En remediación (`P3`/`P7` parciales) | **39 capacidades RBAC**, Better Auth sin `cookieCache`, 2FA obligatorio, AES-256-GCM (`RUIZDOC1`), `F-10` y `F-13` (folios `E-XXXXXX`) cerrados; pendientes `F-11`, `F-12` (`D6`) y `M-23`–`M-33`. |
+| **4. Pruebas y calidad automatizada** | Verde en CI/local | **456/456 Vitest** (`0` fallos, `0` omitidas) + **18/18 Playwright E2E** + **`pnpm audit --prod` en 0 vulnerabilidades**; pendientes concurrencia/matriz/posventa E2E (`P11`). |
+| **5. Infraestructura autónoma, respaldos y alertas (`P8`)** | **100 % Cerrado (7 dic 2026)** | Streaming `RUIZBK1` sin tope 512 MiB (`F-22`, `F-25`), `cron-runner` sin bucle con *backoff*, restauración protegida vía BD temporal (`F-24`), `D9` sin PITR (`F-23`), `ruiz_app` obligatorio (`F-14`), alertas SMTP + `/api/salud?profundo=1` (`F-26`), digests Docker (`M-46`/`M-47`), SSH `01-*` (`M-48`), respaldo S3/MinIO (`M-49`) y deduplicación hardlink + alerta disco 80 % (`M-50`). |
+| **6. Documentación y gobierno** | Sincronizada al 7 dic 2026 | `README.md`, `CHANGELOG.md`, manual técnico, guía operativa, checklist actualizado (`F-34` doc, `D4`/`D5`/`D9`) y ADRs en [`docs/decisiones/`](./decisiones/README.md) (`M-64`). |
 
 ---
 
@@ -26,7 +26,7 @@ Todas las brechas técnicas críticas y altas detectadas en la auditoría inicia
 
 | ID | Área | Estado actual | Evidencia de cierre |
 |---|---|---|---|
-| **P0-1** | Control de versiones Git privado | **Cerrado** | Historial limpio en `main`, `.gitignore` y hooks `.githooks/` (`pnpm git:check`: `0` hallazgos) + CI/Security workflows publicados en repositorio privado `RuizOS`. |
+| **P0-1** | Control de versiones Git | **Cerrado (privacidad pendiente `M-67`)** | Historial limpio en `main`, `.gitignore`, hooks `.githooks/` (`pnpm git:check`: `0` hallazgos) y CI/Security/Release; repositorio temporalmente público en GitHub hasta el cierre (ver `ADR-0002`). |
 | **P0-2** | Orquestación productiva (`docker-compose.prod.yml`) | **Cerrado** | `deploy/Caddyfile` (TLS + bloqueo `/api/cron/*` + `-CF-Connecting-IP`), `deploy/cron-runner.mjs` (9 crons + respaldo diario), `POSTGRES_PASSWORD:?`, loopback `127.0.0.1`, rotación de logs, `no-new-privileges`, `cap_drop` y perfil `scale` PgBouncer. |
 | **P0-3** | Endurecimiento SQL (`hardening-roles-db.sql`) | **Cerrado** | Asigna `:app_pass`, aplica `ALTER DEFAULT PRIVILEGES`, restringe `DELETE` a 6 tablas transitorias, revoca `UPDATE/DELETE/TRUNCATE` en `audit_log`/`consentimientos` y se ejecuta automáticamente desde `migrate` al definir `APP_DB_PASSWORD`. |
 | **P0-4** | Guardas de entorno (`env.ts` y `correo.ts`) | **Cerrado** | Rechaza llaves/credenciales demo en `NODE_ENV=production`, exige `SMTP_HOST` o `RESEND_API_KEY` (sin fallback silencioso) y exige orígenes distintos para `ADMIN_URL` y `PORTAL_URL`. |
@@ -36,7 +36,7 @@ Todas las brechas técnicas críticas y altas detectadas en la auditoría inicia
 | **P1-4** | SEO Portal público | **Cerrado** | Rutas públicas indexables (`robots.ts`, `sitemap.ts`) y `noindex` estricto en rutas autenticadas. |
 | **P2-1** | Cotizaciones vencidas | **Cerrado** | Filtro SQL y PDF alineados a vencimiento real por `hoyMx()`. |
 | **P2-2** | Mantenimiento BD y Poolers | **Cerrado** | `DB_PREPARE`/`DB_MAX_CONNECTIONS`, cron `/api/cron/mantenimiento` y perfil `scale` (PgBouncer propio). |
-| **P2-3** | Observabilidad y verificación pre-salida | **Cerrado** | Consola `/integridad` unificada (6 auditorías, `job_runs`, `eventos_pasarela`, `migracion_incidencias`, alertas anti-filtración) + CLI `pnpm prod:check`. |
+| **P2-3** | Observabilidad, alertas y verificación pre-salida | **Cerrado (7 dic 2026 — `F-26`)** | Consola `/integridad` (6 auditorías, antigüedad de respaldo, uso de disco, `job_runs` con estado `parcial` y `401`, `eventos_pasarela`, `migracion_incidencias`, alertas anti-filtración), alertas SMTP deduplicadas (`alertas.ts`), *heartbeat* `GET /api/salud?profundo=1` y CLI `pnpm prod:check -- --estricto`. |
 
 *(El historial detallado de la línea base del 23 nov 2026 y la trazabilidad por oleada se conservan íntegros en las secciones siguientes.)*
 
@@ -157,8 +157,8 @@ Todo ello queda documentado en [`docs/infraestructura-y-operacion.md`](./infraes
 - **Soberanía y anti-filtración en aplicación:** paquetes de respaldo portátiles cifrados `AES-256-GCM + scrypt` (`.ruizbackup.enc` + `.sha256` en `scripts/respaldo-sistema.mjs`), cifrado `AES-256-GCM` en reposo de documentos/contratos en `.storage` y MinIO (`RUIZDOC1` con AAD por ruta en `cifrado.ts`/`almacenamiento.ts` + rotación en `recifrado.ts`), límites escalonados y alerta inmutable `alerta_exfiltracion` (`antifiltracion.ts`, visible en `/integridad`), pie de custodia forense en PDFs dinámicos descargados por staff, corrección de falso positivo `en_enganche` en `/integridad` y corrección de desbordamiento `1024 px` en encabezado del Portal.
 - **Documentación y gobierno:** creación de `docs/checklist-aprobacion-direccion.md` y `docs/guia-despliegue-autonomo-y-escalabilidad.md`, más sincronización completa de `docs/`.
 
-### Decisiones y temas marcados explícitamente como NO completados (pendientes de indicación del usuario)
-- **Matriz de permisos (`docs/matriz-permisos.md`):** las **16 capacidades / 21 celdas con `⚠`** permanecen sin cambios hasta ratificación de negocio.
-- **Plazo legal de retención LFPDPPP (`RETENCION_MESES_INACTIVIDAD`):** sigue comentado/desactivado en `.env.example` hasta confirmación legal.
-- **Contenido editorial del Portal (`/noticias` y etapas consolidadas en `/desarrollos`):** permanece estático (sin CRUD en Admin ni rutas dinámicas) hasta nueva indicación.
-- **Control de versiones Git (`P0-1`):** los cambios locales continúan sin commit ni repositorio remoto configurado hasta que el usuario lo solicite.
+### Decisiones y temas marcados explícitamente como pendientes (7 dic 2026)
+- **Matriz de permisos (`docs/matriz-permisos.md`):** las **16 capacidades / 21 celdas con `⚠`** permanecen sin cambios hasta ratificación de Dirección.
+- **Plazo legal de retención LFPDPPP (`RETENCION_MESES_INACTIVIDAD`):** sigue desactivado en `.env.example` hasta confirmación legal (y `F-12` pasará ARCO a bloqueo diferido en `P7`).
+- **Paquetes del Plan Maestro aún abiertos:** consulta el tablero actualizado en [`docs/plan-correccion-hallazgos-2026-11.md`](./plan-correccion-hallazgos-2026-11.md) (`P6`, resto de `P1/P2/P3/P7/P10`, pruebas de `P11`, más `P4` Quentli y `P9` migración bloqueados por insumos externos `X1`/`X2`).
+- **Organización privada en GitHub (`M-67`):** pasar `Pandepoder/RuizOS` a una organización privada de la empresa al finalizar la remediación.

@@ -143,7 +143,7 @@ El script `scripts/hardening-roles-db.sql` implementa la separación entre el ro
 ### Endurecimiento del servidor Linux y verificación automática pre-salida
 
 - **Host Linux (Ubuntu 24.04 / Debian 12):** ejecuta primero en modo inspección `sudo bash deploy/endurecer-servidor-linux.sh --dry-run` y luego `--aplicar --app-dir /opt/ruiz-v2 --usuario-ssh <tu_usuario>` (configura SSH solo llaves Ed25519, UFW `80/443/ssh`, `fail2ban`, `chrony` NTP UTC, `unattended-upgrades`, `chmod 600 .env` y `chown 1000:1000` en `.storage`/`.backups`).
-- **Verificador pre-salida (`pnpm prod:check`):** valida `.env` (sin imprimir secretos), `.gitignore`, `deploy/Caddyfile`, `docker-compose.prod.yml`, permisos POSIX `0600` y firma HMAC del último respaldo. En el servidor productivo usa `pnpm prod:check -- --estricto` antes de abrir tráfico.
+- **Observabilidad activa, alertas SMTP y *heartbeat* externo (`F-26`, `M-50`):** define `ALERTA_EMAIL` (si se omite usa `EMAIL_SOPORTE` o el primer `admin` activo) para recibir alertas deduplicadas vía SMTP ante fallos de cron/401, respaldos > 26 h, diferencias en conciliación Quentli, webhooks atorados > 15 min, cobros `en_revision` y disco ≥ 80 %. Configura un monitor externo contra `GET https://admin.<dominio>/api/salud?profundo=1` (protegible con `Authorization: Bearer $HEARTBEAT_SECRET`).
 - **Calibración anti-filtración sin recompilar:** si Finanzas necesita ajustar los topes por defecto (`15/min`, `60/h` PII; `10/15m`, `25/h` CSV) en cierres de mes, define `ANTIFILTRACION_PII_POR_MIN`, `ANTIFILTRACION_PII_POR_HORA`, `ANTIFILTRACION_EXPORT_POR_15M` o `ANTIFILTRACION_EXPORT_POR_HORA` en `.env` (validados y acotados por Zod en `env.ts`).
 - **Extracción externa 100 % propia en modo *pull* (obligatoria según D9):** instala `deploy/sincronizar-respaldos-externos.sh` en el NAS o segundo servidor de oficina para descargar cada madrugada los paquetes `.ruizbackup.enc` (`BACKUP_AUTO_EXPORT=true` está activo por defecto en `cron`) sin `--delete` y con verificación automática `sha256sum -c`.
 
@@ -190,7 +190,8 @@ pnpm backup:restore -- --confirmar-restauracion --confirmar-bd ruiz  # Toma resp
      - **A. Descarga directa / disco físico en oficina:** `scp`/`sftp` hacia equipo administrativo o disco USB/externo cifrado.
      - **B. Sincronización automática hacia NAS o PC de oficina:** `rsync`/`rclone` programado por SSH o túnel WireGuard/Tailscale (en modo *pull* desde la oficina para que un compromiso del servidor no pueda borrar copias históricas).
      - **C. Almacenamiento externo inmutable (Object Lock / WORM):** `rclone copy` hacia Backblaze B2, Cloudflare R2 o S3 compatible con credencial de **solo subida** (`PutObject`, sin permiso de borrado) y retención inmutable anti-ransomware.
-   - Si se usa `STORAGE_PROVIDER=s3`, activar versionado y replicación del bucket S3/R2 además de `pg_dump`, ya que `pnpm backup:run` respalda `STORAGE_LOCAL_DIR` en disco local.
+   - Cuando `STORAGE_PROVIDER=s3` (MinIO/R2/S3), `pnpm backup:run` respalda automáticamente los objetos del bucket vía SigV4 dentro del paquete y `pnpm backup:restore` los vuelve a cargar al bucket (`M-49`); adicionalmente se recomienda activar versionado en el bucket.
+   - En `STORAGE_PROVIDER=local`, los respaldos diarios consecutivos deduplican archivos inmutables mediante *hardlinks* (`M-50`) y reportan el porcentaje de uso de disco (`discoUsadoPct`), con alerta automática al superar el 80 %.
 4. **Simulacro de restauración trimestral (DR Drill):**
    - En un servidor/base limpia aislada:
      ```bash

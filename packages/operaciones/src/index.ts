@@ -82,5 +82,6 @@ export {
   protegerConsolaDeErrores,
   textoErrorSeguro,
 } from './infra/errores'
+export * from './infra/alertas'
 export * from './infra/operacion'
 export * from './infra'

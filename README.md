@@ -17,9 +17,9 @@ Sistema integral de gestión inmobiliaria, venta de lotes a plazos, cobranza en 
 | `apps/admin` | Panel interno de operación, tesorería, contratos, CRM, privacidad y consola forense `/integridad` |
 | `apps/portal` | Sitio público con planos CAD/SVG interactivos y portal privado de clientes (pagos, bóveda, ARCO) |
 | `packages/dominio` | Reglas financieras puras en centavos enteros (`bigint`) y fechas `America/Mexico_City` |
-| `packages/db` | Esquema Drizzle ORM (39 tablas, 15 migraciones, 19 triggers inmutables de integridad) |
-| `packages/operaciones` | Casos de uso ACID, RBAC, cifrado AES-256-GCM (`RUIZDOC1`), anti-filtración, PDFs y crons |
-| `packages/auth` | Better Auth aislado por app (`cookieCache: false`), 2FA TOTP obligatorio en staff y matriz RBAC |
+| `packages/db` | Esquema Drizzle ORM (44 tablas, 16 migraciones, 23 triggers inmutables de integridad) |
+| `packages/operaciones` | Casos de uso ACID, RBAC, cifrado AES-256-GCM (`RUIZDOC1`), anti-filtración, alertas SMTP, PDFs y crons |
+| `packages/auth` | Better Auth aislado por app (`cookieCache: false`), 2FA TOTP obligatorio en staff y matriz RBAC (39 capacidades) |
 | `packages/config` | Validación *fail-fast* de entorno con Zod (`env.ts`) y configuración base TypeScript |
 | `packages/quentli` | Integración tipada con pasarela de pagos Quentli (HMAC-SHA256 + simulador HTTP local) |
 | `packages/migracion` | Migrador `READ ONLY` idempotente desde base legada con cuarentena preventiva |
@@ -34,6 +34,8 @@ Sistema integral de gestión inmobiliaria, venta de lotes a plazos, cobranza en 
 - Auditoría del estado actual y calificación: [`docs/auditoria-estado-actual.md`](./docs/auditoria-estado-actual.md)
 - Contrato de permisos RBAC: [`docs/matriz-permisos.md`](./docs/matriz-permisos.md)
 - Cuestionario ejecutivo de aprobación para dirección/legal: [`docs/checklist-aprobacion-direccion.md`](./docs/checklist-aprobacion-direccion.md)
+- Registro de decisiones de arquitectura y negocio (ADRs): [`docs/decisiones/README.md`](./docs/decisiones/README.md)
+- Revisión independiente y plan maestro de correcciones: [`docs/hallazgos-revision-independiente-2026-11.md`](./docs/hallazgos-revision-independiente-2026-11.md) · [`docs/plan-correccion-hallazgos-2026-11.md`](./docs/plan-correccion-hallazgos-2026-11.md)
 - Gobernanza del repositorio: [`SECURITY.md`](./SECURITY.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`LICENSE`](./LICENSE)
 
 ## Requisitos
@@ -144,10 +146,10 @@ pnpm install --frozen-lockfile
 pnpm setup:env
 pnpm db:up
 pnpm backup:import -- --archivo /ruta/a/respaldo-<fecha>.ruizbackup.enc
-pnpm backup:restore
+pnpm backup:restore -- --confirmar-restauracion --confirmar-bd ruiz
 ```
 
-Para restaurar una carpeta específica usa `pnpm backup:restore -- --dir .backups/respaldo-<fecha>`.
+Para restaurar una carpeta específica usa `pnpm backup:restore -- --dir .backups/respaldo-<fecha> --confirmar-restauracion --confirmar-bd ruiz` (en producción añade `--confirmar-produccion`).
 
 ## Verificar
 

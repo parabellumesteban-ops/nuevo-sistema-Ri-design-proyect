@@ -1,4 +1,4 @@
-/* global Buffer, console, process */
+/* global AbortSignal, Buffer, console, fetch, process */
 
 /**
  * @module scripts/respaldo-sistema
@@ -20,7 +20,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { closeSync, createReadStream, createWriteStream, existsSync, openSync, rmSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -222,6 +222,149 @@ async function ejecutarPgDump(databaseUrl, destinoDump) {
   )
 }
 
+async function medirUsoDiscoPct(directorio) {
+  await mkdir(directorio, { recursive: true })
+  const info = await statfs(directorio)
+  const total = Number(info.blocks) * Number(info.bsize)
+  const libre = Number(info.bavail) * Number(info.bsize)
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(libre)) return null
+  return Math.round(((total - libre) / total) * 1000) / 10
+}
+
+function codificarRfc3986(valor) {
+  return encodeURIComponent(valor).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
+function decodificarXmlBasico(texto) {
+  return texto
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+}
+
+function leerConfigS3(env = process.env) {
+  const endpoint = (env.STORAGE_S3_ENDPOINT ?? '').trim()
+  const region = (env.STORAGE_S3_REGION ?? '').trim()
+  const bucket = (env.STORAGE_S3_BUCKET ?? '').trim()
+  const accessKeyId = (env.STORAGE_S3_ACCESS_KEY_ID ?? '').trim()
+  const secretAccessKey = (env.STORAGE_S3_SECRET_ACCESS_KEY ?? '').trim()
+  if (!endpoint || !region || !bucket || !accessKeyId || !secretAccessKey) {
+    throw new Error(
+      'STORAGE_PROVIDER=s3 requiere STORAGE_S3_ENDPOINT, STORAGE_S3_REGION, STORAGE_S3_BUCKET, STORAGE_S3_ACCESS_KEY_ID y STORAGE_S3_SECRET_ACCESS_KEY para respaldar/restaurar objetos (M-49).',
+    )
+  }
+  return { endpoint, region, bucket, accessKeyId, secretAccessKey }
+}
+
+function firmarPeticionS3(cfg, { metodo, rutaObjeto = '', query = {}, payload = Buffer.alloc(0), extraHeaders = {}, ahora = new Date() }) {
+  const base = new globalThis.URL(cfg.endpoint)
+  const prefixPath = base.pathname.replace(/\/+$/, '')
+  const segObjeto = rutaObjeto
+    ? `/${rutaObjeto.split('/').map((s) => codificarRfc3986(s)).join('/')}`
+    : ''
+  const canonicalUri = `${prefixPath}/${codificarRfc3986(cfg.bucket)}${segObjeto}`
+  const paresQuery = Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const canonicalQuery = paresQuery.map(([k, v]) => `${codificarRfc3986(k)}=${codificarRfc3986(String(v))}`).join('&')
+  const url = `${base.origin}${canonicalUri}${canonicalQuery ? `?${canonicalQuery}` : ''}`
+
+  const payloadHash = createHash('sha256').update(payload).digest('hex')
+  const amzDate = ahora.toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const fechaCorta = amzDate.slice(0, 8)
+  const headers = {
+    host: base.host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+    ...extraHeaders,
+  }
+  const sortedKeys = Object.keys(headers)
+    .map((k) => k.toLowerCase())
+    .sort()
+  const canonicalHeaders = sortedKeys.map((k) => `${k}:${String(headers[k]).trim()}\n`).join('')
+  const signedHeaders = sortedKeys.join(';')
+  const canonicalRequest = [metodo, canonicalUri, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].join('\n')
+  const scope = `${fechaCorta}/${cfg.region}/s3/aws4_request`
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonicalRequest).digest('hex')].join('\n')
+
+  const kDate = createHmac('sha256', `AWS4${cfg.secretAccessKey}`).update(fechaCorta).digest()
+  const kRegion = createHmac('sha256', kDate).update(cfg.region).digest()
+  const kService = createHmac('sha256', kRegion).update('s3').digest()
+  const kSigning = createHmac('sha256', kService).update('aws4_request').digest()
+  const firma = createHmac('sha256', kSigning).update(stringToSign).digest('hex')
+
+  return {
+    url,
+    headers: {
+      ...headers,
+      Authorization: `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${firma}`,
+    },
+  }
+}
+
+export async function listarObjetosS3(cfg) {
+  const claves = []
+  let token = null
+  for (let pagina = 0; pagina < 1000; pagina++) {
+    const query = token ? { 'continuation-token': token, 'list-type': '2' } : { 'list-type': '2' }
+    const { url, headers } = firmarPeticionS3(cfg, { metodo: 'GET', query })
+    const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(30_000) })
+    if (!res.ok) {
+      throw new Error(`Error al listar objetos S3/MinIO (${res.status}) durante el respaldo.`)
+    }
+    const xml = await res.text()
+    for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
+      const clave = decodificarXmlBasico(match[1] ?? '').replace(/^\/+/, '')
+      if (!clave || clave.endsWith('/')) continue
+      const baseNombre = path.posix.basename(clave)
+      if (baseNombre.startsWith('.env') || baseNombre.endsWith('.key') || baseNombre.endsWith('.pem')) continue
+      if (validarRutaRelativaSegura(`storage/${clave}`)) {
+        claves.push(clave)
+      }
+    }
+    const truncado = /<IsTruncated>\s*true\s*<\/IsTruncated>/i.test(xml)
+    const sigToken = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)?.[1]
+    if (!truncado || !sigToken) break
+    token = decodificarXmlBasico(sigToken)
+  }
+  return claves.sort()
+}
+
+export async function descargarObjetoS3(cfg, clave) {
+  const { url, headers } = firmarPeticionS3(cfg, { metodo: 'GET', rutaObjeto: clave })
+  const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(30_000) })
+  if (!res.ok) {
+    throw new Error(`Error al descargar objeto S3/MinIO "${clave}" (${res.status}) durante el respaldo.`)
+  }
+  return Buffer.from(await res.arrayBuffer())
+}
+
+export async function subirObjetoS3(cfg, clave, bytes) {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
+  const { url, headers } = firmarPeticionS3(cfg, {
+    metodo: 'PUT',
+    rutaObjeto: clave,
+    payload: buf,
+    extraHeaders: { 'content-type': 'application/octet-stream' },
+  })
+  const res = await fetch(url, { method: 'PUT', headers, body: buf, signal: AbortSignal.timeout(30_000) })
+  if (!res.ok) {
+    throw new Error(`Error al subir objeto S3/MinIO "${clave}" (${res.status}) durante la restauración.`)
+  }
+}
+
+async function encontrarUltimoRespaldoPrevio() {
+  if (!existsSync(DIR_RESPALDOS)) return null
+  const subdirs = (await readdir(DIR_RESPALDOS, { withFileTypes: true }))
+    .filter((d) => d.isDirectory() && d.name.startsWith('respaldo-'))
+    .map((d) => d.name)
+    .sort()
+  const ultimo = subdirs.at(-1)
+  return ultimo ? path.join(DIR_RESPALDOS, ultimo) : null
+}
+
 async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) {
   const databaseUrl = process.env.DATABASE_URL_MIGRACIONES || process.env.DATABASE_URL
   const llaveHmac = process.env.LLAVE_HMAC
@@ -229,13 +372,11 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
   if (!llaveHmac) throw new Error('Falta LLAVE_HMAC en el entorno para firmar el manifiesto de integridad.')
 
   const storageProvider = (process.env.STORAGE_PROVIDER ?? 'local').trim().toLowerCase()
-  const advertencia =
-    storageProvider === 's3'
-      ? 'STORAGE_PROVIDER=s3 activo; respaldo-sistema respalda almacenamiento local (.storage). Respalda tu bucket S3/R2 de forma separada.'
-      : undefined
+  const configS3 = storageProvider === 's3' ? leerConfigS3(process.env) : null
 
   await verificarEspacioLibre(DIR_RESPALDOS, DEFAULT_MIN_BYTES_LIBRES)
   await limpiarTemporalesAntiguos(DIR_RESPALDOS)
+  const respaldoPrevioDir = storageProvider === 'local' ? await encontrarUltimoRespaldoPrevio() : null
 
   const ahora = new Date()
   const marca = ahora.toISOString().replace(/[:.]/g, '-')
@@ -254,19 +395,57 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
     }
     const dumpHash = await sha256Archivo(rutaDump)
 
-    const archivosStorage = await listarArchivosRecursivo(DIR_STORAGE)
     const manifiestoStorage = []
-    for (const rel of archivosStorage) {
-      const origen = path.join(DIR_STORAGE, ...rel.split('/'))
-      const destino = path.join(carpetaStorage, ...rel.split('/'))
-      await mkdir(path.dirname(destino), { recursive: true })
-      await copyFile(origen, destino)
-      const origenHash = await sha256Archivo(origen)
-      const destinoHash = await sha256Archivo(destino)
-      if (origenHash.sha256 !== destinoHash.sha256 || origenHash.bytes !== destinoHash.bytes) {
-        throw new Error(`Fallo de integridad al copiar archivo de almacenamiento: ${rel}`)
+    let archivosDeduplicadosHardlink = 0
+
+    if (configS3) {
+      const llavesS3 = await listarObjetosS3(configS3)
+      for (const rel of llavesS3) {
+        const bytes = await descargarObjetoS3(configS3, rel)
+        const destino = path.join(carpetaStorage, ...rel.split('/'))
+        await mkdir(path.dirname(destino), { recursive: true })
+        await writeFile(destino, bytes)
+        const destinoHash = await sha256Archivo(destino)
+        if (destinoHash.bytes !== bytes.length) {
+          throw new Error(`Fallo de integridad al respaldar objeto S3/MinIO: ${rel}`)
+        }
+        manifiestoStorage.push({ ruta: rel, bytes: destinoHash.bytes, sha256: destinoHash.sha256 })
       }
-      manifiestoStorage.push({ ruta: rel, bytes: destinoHash.bytes, sha256: destinoHash.sha256 })
+    } else {
+      const archivosStorage = await listarArchivosRecursivo(DIR_STORAGE)
+      for (const rel of archivosStorage) {
+        const origen = path.join(DIR_STORAGE, ...rel.split('/'))
+        const destino = path.join(carpetaStorage, ...rel.split('/'))
+        await mkdir(path.dirname(destino), { recursive: true })
+        const origenHash = await sha256Archivo(origen)
+
+        // M-50: deduplicación estilo rsync --link-dest mediante hardlink si el archivo no cambió respecto al respaldo previo.
+        let vinculado = false
+        if (respaldoPrevioDir) {
+          const candidatoPrevio = path.join(respaldoPrevioDir, 'storage', ...rel.split('/'))
+          if (existsSync(candidatoPrevio)) {
+            const previoHash = await sha256Archivo(candidatoPrevio).catch(() => null)
+            if (previoHash && previoHash.bytes === origenHash.bytes && previoHash.sha256 === origenHash.sha256) {
+              try {
+                await link(candidatoPrevio, destino)
+                vinculado = true
+                archivosDeduplicadosHardlink += 1
+              } catch {
+                // Fallback a copia normal si el sistema de archivos no admite hardlinks.
+              }
+            }
+          }
+        }
+
+        if (!vinculado) {
+          await copyFile(origen, destino)
+        }
+        const destinoHash = await sha256Archivo(destino)
+        if (origenHash.sha256 !== destinoHash.sha256 || origenHash.bytes !== destinoHash.bytes) {
+          throw new Error(`Fallo de integridad al copiar archivo de almacenamiento: ${rel}`)
+        }
+        manifiestoStorage.push({ ruta: rel, bytes: destinoHash.bytes, sha256: destinoHash.sha256 })
+      }
     }
 
     const cuerpo = {
@@ -274,7 +453,7 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
       generadoAt: ahora.toISOString(),
       notaCustodia: 'Este respaldo NO incluye .env, LLAVES_CIFRADO, LLAVE_HMAC ni BETTER_AUTH_SECRET. Conservar llaves en gestor externo.',
       baseDatos: { archivo: 'base-datos.dump', formato: 'pg_dump_custom', bytes: dumpHash.bytes, sha256: dumpHash.sha256 },
-      almacenamiento: { totalArchivos: manifiestoStorage.length, archivos: manifiestoStorage },
+      almacenamiento: { proveedorOrigen: storageProvider, totalArchivos: manifiestoStorage.length, archivos: manifiestoStorage },
     }
 
     const hmacSha256 = firmarManifiesto(cuerpo, llaveHmac)
@@ -297,18 +476,22 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
       retencionInfo = await aplicarRetencionRespaldos(retenerDias)
     }
 
+    const discoUsadoPct = await medirUsoDiscoPct(DIR_RESPALDOS)
+
     console.log(
       JSON.stringify(
         {
           ok: true,
           carpeta,
+          proveedorAlmacenamiento: storageProvider,
           baseDatosBytes: dumpHash.bytes,
           baseDatosSha256: dumpHash.sha256,
           archivosStorageRespaldados: manifiestoStorage.length,
+          archivosDeduplicadosHardlink,
+          discoUsadoPct,
           manifiestoFirmado: true,
           ...(verificacionInfo ?? {}),
           ...(retencionInfo ? { retencion: retencionInfo } : {}),
-          ...(advertencia ? { advertencia } : {}),
         },
         null,
         2,
@@ -679,15 +862,29 @@ async function ejecutarRestauracion(
     await ejecutarPgRestoreViaTemporal(databaseUrl, dbName, bdMantenimiento, verificado.dumpPath)
   }
 
-  await mkdir(DIR_STORAGE, { recursive: true })
-  for (const item of verificado.json.cuerpo.almacenamiento.archivos) {
-    const origen = path.join(verificado.carpeta, 'storage', ...item.ruta.split('/'))
-    const destino = path.join(DIR_STORAGE, ...item.ruta.split('/'))
-    await mkdir(path.dirname(destino), { recursive: true })
-    await copyFile(origen, destino)
-    const copiado = await sha256Archivo(destino)
-    if (copiado.sha256 !== item.sha256 || copiado.bytes !== item.bytes) {
-      throw new Error(`Fallo de integridad al restaurar archivo de almacenamiento: ${item.ruta}`)
+  const storageProvider = (process.env.STORAGE_PROVIDER ?? 'local').trim().toLowerCase()
+  if (storageProvider === 's3') {
+    const configS3 = leerConfigS3(process.env)
+    for (const item of verificado.json.cuerpo.almacenamiento.archivos) {
+      const origen = path.join(verificado.carpeta, 'storage', ...item.ruta.split('/'))
+      const bytes = await readFile(origen)
+      const shaLocal = createHash('sha256').update(bytes).digest('hex')
+      if (shaLocal !== item.sha256 || bytes.length !== item.bytes) {
+        throw new Error(`Fallo de integridad previo a subir a S3/MinIO: ${item.ruta}`)
+      }
+      await subirObjetoS3(configS3, item.ruta, bytes)
+    }
+  } else {
+    await mkdir(DIR_STORAGE, { recursive: true })
+    for (const item of verificado.json.cuerpo.almacenamiento.archivos) {
+      const origen = path.join(verificado.carpeta, 'storage', ...item.ruta.split('/'))
+      const destino = path.join(DIR_STORAGE, ...item.ruta.split('/'))
+      await mkdir(path.dirname(destino), { recursive: true })
+      await copyFile(origen, destino)
+      const copiado = await sha256Archivo(destino)
+      if (copiado.sha256 !== item.sha256 || copiado.bytes !== item.bytes) {
+        throw new Error(`Fallo de integridad al restaurar archivo de almacenamiento: ${item.ruta}`)
+      }
     }
   }
 

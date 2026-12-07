@@ -50,9 +50,11 @@ const EsquemaEnv = z
     QUENTLI_API_KEY: opcionalVacio(z.string().min(1)),
     QUENTLI_WEBHOOK_SECRET: opcionalVacio(z.string().min(16, 'QUENTLI_WEBHOOK_SECRET debe medir al menos 16 caracteres')),
 
-    /** Correo transaccional: Resend, SMTP o consola en local. */
+    /** Correo transaccional y alertas operativas (F-26): Resend, SMTP o consola en local. */
     EMAIL_FROM: z.string().trim().min(3).default('Ruiz Inmobiliaria <no-responder@ruiz.local>'),
     EMAIL_SOPORTE: opcionalVacio(z.email()),
+    ALERTA_EMAIL: opcionalVacio(z.email()),
+    HEARTBEAT_SECRET: opcionalVacio(z.string().min(16, 'HEARTBEAT_SECRET debe medir al menos 16 caracteres')),
     ALLOW_CONSOLE_EMAIL: opcionalVacio(z.enum(['true', 'false'])),
     RESEND_API_KEY: opcionalVacio(z.string().min(1)),
     SMTP_HOST: opcionalVacio(z.string().min(1)),
