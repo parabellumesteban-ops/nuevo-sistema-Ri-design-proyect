@@ -29,3 +29,4 @@ e2e/.estado
 *.log
 .DS_Store
 Thumbs.db
+.produccion/

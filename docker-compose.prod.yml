@@ -1,6 +1,8 @@
 # Despliegue 100 % autoalojado en servidor/VPS propio (Opción A) con Docker Compose.
 # Requiere `.env` previamente configurado (`pnpm setup:server`) con `POSTGRES_PASSWORD`,
 # `DATABASE_URL` apuntando a `@db:5432` y credenciales reales de producción.
+# Para usar otro archivo (por ejemplo `.env.produccion` junto a un `.env` de desarrollo), define
+# RUIZ_ENV_FILE en ese archivo y pásalo con `--env-file`; `iniciar.cmd` lo hace así.
 # Perfiles opcionales:
 #   - `tls`: levanta Caddy con HTTPS automático (`ADMIN_DOMAIN` / `PORTAL_DOMAIN`).
 #   - `minio`: levanta almacenamiento S3 propio autoalojado compatible con `STORAGE_PROVIDER=s3`.
@@ -66,7 +68,7 @@ services:
       context: .
       target: migrator
     env_file:
-      - .env
+      - ${RUIZ_ENV_FILE:-.env}
     networks:
       - ruiz_interna
     environment:
@@ -99,7 +101,7 @@ services:
       target: runner
     user: node
     env_file:
-      - ${APP_ENV_FILE:-.env}
+      - ${APP_ENV_FILE:-${RUIZ_ENV_FILE:-.env}}
     networks:
       - ruiz_interna
     environment:
@@ -146,7 +148,7 @@ services:
       target: runner
     user: node
     env_file:
-      - ${APP_ENV_FILE:-.env}
+      - ${APP_ENV_FILE:-${RUIZ_ENV_FILE:-.env}}
     networks:
       - ruiz_interna
     environment:
@@ -192,7 +194,7 @@ services:
       target: runner
     user: node
     env_file:
-      - .env
+      - ${RUIZ_ENV_FILE:-.env}
     networks:
       - ruiz_interna
     environment:
@@ -225,7 +227,7 @@ services:
     profiles: [ "ops" ]
     user: node
     env_file:
-      - .env
+      - ${RUIZ_ENV_FILE:-.env}
     networks:
       - ruiz_interna
     environment:
@@ -262,10 +264,11 @@ services:
         condition: service_healthy
       portal:
         condition: service_healthy
+    # CADDY_ESCUCHA vacío = todas las interfaces (servidor). "127.0.0.1:" = solo esta computadora.
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${CADDY_ESCUCHA:-}80:80"
+      - "${CADDY_ESCUCHA:-}443:443"
+      - "${CADDY_ESCUCHA:-}443:443/udp"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ruiz_v2_caddy_data:/data

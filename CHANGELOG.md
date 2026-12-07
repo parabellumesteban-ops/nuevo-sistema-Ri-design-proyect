@@ -5,7 +5,11 @@ Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguien
 ## [Sin publicar]
 
 ### Añadido
-- Arranque rápido en Windows (`iniciar.cmd` → `scripts/iniciar.ps1`): instala con `winget` lo que falte (Node.js 24, pnpm 11, Docker Desktop), repara `node_modules` rotos, crea `.env` con llaves únicas solo si no existe, levanta PostgreSQL, migra, deja elegir entre administrador propio o datos de demostración y arranca admin, portal y simulador de Quentli (`turbo run dev mock`).
+- Versión comercial en Windows (`iniciar.cmd` → `scripts/iniciar.ps1`): instala Docker Desktop si falta, genera `.env.produccion` con llaves únicas, compila las imágenes de producción, crea el primer administrador sin guardar su contraseña en archivos, arranca `docker-compose.prod.yml` con HTTPS (Caddy, `admin.localhost` / `portal.localhost`), espera a que los servicios estén sanos y ofrece confiar en el certificado local. `-Detener` y `-Recompilar`.
+- Entorno de desarrollo en Windows (`scripts/desarrollo.ps1`): instala Node.js 24, pnpm 11 y Docker Desktop si faltan, repara `node_modules` rotos, crea `.env`, migra, permite datos de demostración y arranca admin, portal y simulador de Quentli (`turbo run dev mock`).
+
+### Cambiado
+- `docker-compose.prod.yml` acepta otro archivo de entorno con `RUIZ_ENV_FILE` (por omisión `.env`), para convivir con el `.env` de desarrollo, y `CADDY_ESCUCHA` para publicar 80/443 solo en una interfaz (por omisión, todas).
 
 ## [1.1.0] - 2026-12-07
 

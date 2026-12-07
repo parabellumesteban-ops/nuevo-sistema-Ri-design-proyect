@@ -40,9 +40,9 @@ Sistema integral de gestión inmobiliaria, venta de lotes a plazos, cobranza en 
 
 ## Requisitos
 
-Node 24, pnpm 11, Docker (con Docker Compose). No requiere `openssl` ni herramientas externas para generar llaves: `pnpm setup` usa `node:crypto`. En Windows, `iniciar.cmd` instala lo que falte.
+Node 24, pnpm 11, Docker (con Docker Compose). No requiere `openssl` ni herramientas externas para generar llaves: `pnpm setup` usa `node:crypto`. La versión comercial en Windows (`iniciar.cmd`) solo necesita Docker Desktop y lo instala si falta.
 
-## Inicio rápido en Windows
+## Versión comercial en una computadora con Windows
 
 Doble clic en **`iniciar.cmd`** (raíz del proyecto), o desde una terminal en esta carpeta:
 
@@ -50,30 +50,42 @@ Doble clic en **`iniciar.cmd`** (raíz del proyecto), o desde una terminal en es
 .\iniciar.cmd
 ```
 
-En orden:
+Levanta el mismo stack que un servidor (`docker-compose.prod.yml` con el perfil `tls`): compilación de producción, HTTPS con Caddy, rol de base de datos de mínimo privilegio (`ruiz_app`), tareas programadas y respaldos diarios. No hay datos de demostración ni accesos rápidos de prueba, y el personal entra con contraseña y verificación en dos pasos obligatoria.
 
-1. Revisa Node.js 24, pnpm 11 y Docker Desktop, e instala con `winget` lo que falte. Si Docker Desktop está instalado pero apagado, lo abre y espera a que arranque.
-2. Instala las dependencias. Si están rotas (pasa al copiar el proyecto con `node_modules`), las reinstala desde cero.
-3. Crea `.env` con llaves únicas si no existe. Un `.env` que ya existe no se modifica.
-4. Levanta PostgreSQL en Docker (puerto 5433) y aplica las migraciones.
-5. Pregunta cómo empezar si la base no tiene administrador:
-   - **Mi propio administrador:** base vacía. Escribes nombre, correo y contraseña (mínimo 12 caracteres); solo se guardan en la base local.
-   - **Datos de demostración:** desarrollos, lotes, clientes y ventas ficticios. Se entra con los botones "Autocompletar admin demo" (admin) y "Autocompletar cuenta demo" (portal).
+La primera vez:
 
-   Si la base ya tiene datos, puedes seguir con ellos, volver a cargar la demostración o borrarla y empezar de cero (pide confirmación).
-6. Arranca el admin (http://localhost:3000), el portal (http://localhost:3001) y el simulador de Quentli (puerto 8787), y abre el navegador.
+1. Revisa Docker Desktop: lo instala con `winget` si falta y lo abre si está apagado.
+2. Genera `.env.produccion` con llaves únicas. Tu `.env` de desarrollo no se toca.
+3. Compila las imágenes de producción (varios minutos).
+4. Pide los datos del primer administrador: nombre, correo y contraseña (mínimo 12 caracteres, se escribe oculta y no se guarda en archivos).
+5. Arranca admin, portal, tareas programadas y Caddy, y espera a que estén sanos.
+6. Ofrece instalar el certificado de la autoridad local de Caddy en tu usuario de Windows para que el navegador confíe en las direcciones HTTPS (Windows pide confirmarlo).
+7. Abre **https://admin.localhost**. El portal está en **https://portal.localhost**.
 
-En el primer inicio de sesión, el admin pide activar la verificación en dos pasos (escanea el código QR con Google Authenticator, Microsoft Authenticator o similar y guarda los códigos de respaldo) y cambiar la contraseña inicial.
+En el primer inicio de sesión el admin pide activar la verificación en dos pasos (escanea el QR con Google Authenticator, Microsoft Authenticator o similar y guarda los códigos de respaldo) y cambiar la contraseña inicial.
 
-- **Detener:** `Ctrl+C` en la ventana. **Volver a arrancar:** abre otra vez `iniciar.cmd`; lo que ya está listo se salta.
-- **Opciones:** `-Modo continuar|propio|demo|reiniciar` (evita la pregunta), `-SoloPreparar` (no arranca las apps), `-Reparar` (reinstala `node_modules` desde cero), `-SinNavegador`.
-- Usa siempre `localhost`, no `127.0.0.1`: el inicio de sesión rechaza ese origen.
-- Guarda una copia de `.env` fuera de la computadora: sin `LLAVES_CIFRADO` no se pueden leer los datos cifrados.
-- Docker Desktop no arranca solo con Windows. Recién instalado, ábrelo una vez, acepta sus términos y reinicia si lo pide; después vuelve a abrir `iniciar.cmd`.
+- RuizOS sigue corriendo aunque cierres la ventana y vuelve a arrancar con Docker Desktop. **Apagar:** `.\iniciar.cmd -Detener` (los datos se conservan). **Después de actualizar el código:** `.\iniciar.cmd -Recompilar`.
+- Se compila la versión confirmada en git (`HEAD`); los cambios sin commit de la carpeta no entran. Caddy solo escucha en esta computadora (`CADDY_ESCUCHA=127.0.0.1:`), no en la red local.
+- Los datos viven en los volúmenes de Docker del proyecto `ruizos` y en `.produccion\` (documentos y respaldos). Ver el registro: `docker compose -p ruizos --env-file .env.produccion -f docker-compose.prod.yml logs -f admin`.
+- **Guarda una copia de `.env.produccion` fuera de la computadora:** sin `LLAVES_CIFRADO` y `LLAVE_HMAC` no se pueden leer los datos cifrados.
+- **Pendiente para operar con clientes reales:**
+  - **Pagos en línea:** faltan las credenciales productivas de Quentli. Hasta tenerlas, `QUENTLI_API_*` apunta a un dominio `.invalid` y los cobros en línea no funcionan (la caja sí).
+  - **Correo:** falta el servidor SMTP. Hasta tenerlo, `ALLOW_CONSOLE_EMAIL=true` deja los correos (invitaciones, recuperación de contraseña, alertas) solo en el registro del admin.
 
-Es para uso local (pruebas, demostración o una sola computadora). Para un servidor, sigue [Replicar en un servidor nuevo limpio](#replicar-en-un-servidor-nuevo-limpio-producción--staging).
+  Cuando los tengas, edita `.env.produccion` y vuelve a abrir `iniciar.cmd`.
+- Firefox no usa el almacén de certificados de Windows: acepta la advertencia o activa `security.enterprise_roots.enabled`. Edge y Chrome confían en el certificado instalado.
 
-## Arrancar en computadora nueva paso a paso (macOS, Linux o Windows)
+Para un servidor con dominio propio, sigue [Replicar en un servidor nuevo limpio](#replicar-en-un-servidor-nuevo-limpio-producción--staging).
+
+## Entorno de desarrollo (programar y probar)
+
+En Windows, `scripts\desarrollo.ps1` hace todo lo de abajo: instala Node.js 24, pnpm 11 y Docker Desktop si faltan, repara `node_modules` rotos, crea `.env`, levanta la base de desarrollo y arranca `next dev` con el simulador de Quentli. Permite cargar datos de demostración, que **no** deben usarse fuera de desarrollo.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\desarrollo.ps1
+```
+
+### Paso a paso (macOS, Linux o Windows)
 
 Con un solo flujo reproducible desde cero (genera `.env` con llaves criptográficas únicas, crea `.storage`/`.backups`, levanta Postgres 17, corre migraciones y siembra datos ficticios):
 

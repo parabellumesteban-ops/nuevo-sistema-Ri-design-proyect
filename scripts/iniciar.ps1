@@ -1,45 +1,45 @@
 ﻿<#
 .SYNOPSIS
-  Arranque rápido de RuizOS en Windows: instala lo que falte, prepara la base y abre el sistema.
+  Instala y arranca RuizOS en modo producción en esta computadora (versión comercial).
 
 .DESCRIPTION
-  Lo normal es abrirlo con doble clic en iniciar.cmd (raíz del proyecto). Hace, en orden:
-    1. Revisa Node.js 24, pnpm 11 y Docker Desktop; instala con winget lo que falte.
-    2. Instala las dependencias del proyecto (pnpm install) y repara las que estén rotas.
-    3. Crea .env con llaves únicas si no existe. Un .env que ya existe no se modifica.
-    4. Levanta PostgreSQL en Docker y aplica las migraciones.
-    5. Pregunta cómo empezar: con tu propio administrador o con datos de demostración.
-    6. Arranca el admin (http://localhost:3000), el portal (http://localhost:3001) y el simulador
-       de Quentli, y abre el navegador.
-  Es solo para esta computadora (uso local, pruebas o demostración). Para un servidor, sigue el README.
+  Usa el mismo stack que un servidor (docker-compose.prod.yml con el perfil tls): compilación de
+  producción, HTTPS con Caddy, rol de base de datos de mínimo privilegio, tareas programadas y
+  respaldos diarios. No carga datos de demostración ni muestra accesos rápidos de prueba: el
+  personal entra con su contraseña y con verificación en dos pasos obligatoria.
 
-.PARAMETER Modo
-  Qué hacer con los usuarios. Si no lo pasas, el script pregunta.
-    continuar  Deja la base como está.
-    propio     Crea tu propio administrador (solo si la base todavía no tiene uno).
-    demo       Carga los datos ficticios de demostración. Borra usuarios, clientes, ventas y catálogo de la base local.
-    reiniciar  Borra la base local completa y crea tu propio administrador.
+  Solo necesita Docker Desktop (lo instala con winget si falta). La configuración queda en
+  .env.produccion (llaves generadas en esta computadora; nunca se versiona) y los datos en los
+  volúmenes de Docker del proyecto "ruizos" y en la carpeta .produccion\.
 
-.PARAMETER SoloPreparar
-  Deja todo listo pero no arranca las apps.
+  La primera vez:
+    1. Genera .env.produccion con llaves únicas.
+    2. Compila las imágenes (tarda varios minutos).
+    3. Crea tu administrador: nombre, correo y contraseña. La contraseña se escribe oculta y no
+       se guarda en ningún archivo.
+    4. Arranca todo y ofrece instalar el certificado local para que el navegador confíe en
+       https://admin.localhost y https://portal.localhost.
+  Las siguientes veces solo arranca lo que esté apagado. RuizOS sigue corriendo aunque cierres la
+  ventana y vuelve a arrancar con Docker Desktop.
 
-.PARAMETER Reparar
-  Borra todas las carpetas node_modules y reinstala las dependencias desde cero.
+.PARAMETER Detener
+  Apaga RuizOS. Los datos se conservan.
+
+.PARAMETER Recompilar
+  Vuelve a compilar las imágenes con el código actual antes de arrancar (después de actualizar).
 
 .PARAMETER SinNavegador
-  No abre el navegador al arrancar.
+  No abre el navegador al terminar.
 
 .EXAMPLE
   .\iniciar.cmd
 .EXAMPLE
-  .\iniciar.cmd -Modo demo
+  .\iniciar.cmd -Detener
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('continuar', 'propio', 'demo', 'reiniciar')]
-  [string]$Modo,
-  [switch]$SoloPreparar,
-  [switch]$Reparar,
+  [switch]$Detener,
+  [switch]$Recompilar,
   [switch]$SinNavegador
 )
 
@@ -47,13 +47,15 @@ param(
 # cualquier línea de stderr en un error fatal.
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-# pnpm sugiere actualizar a otra versión mayor; el proyecto fija la suya en package.json.
-$env:npm_config_update_notifier = 'false'
 $Raiz = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $Raiz
 
-$AdminUrl = 'http://localhost:3000'
-$PortalUrl = 'http://localhost:3001'
+$Proyecto = 'ruizos'
+$ArchivoEnv = '.env.produccion'
+$RutaEnv = Join-Path $Raiz $ArchivoEnv
+$CarpetaDatos = Join-Path $Raiz '.produccion'
+$AdminUrl = 'https://admin.localhost'
+$PortalUrl = 'https://portal.localhost'
 $LongitudMinimaClave = 12
 
 function Write-Paso([string]$Texto) { Write-Host ''; Write-Host "==> $Texto" -ForegroundColor Cyan }
@@ -74,20 +76,6 @@ function Update-RutaSistema {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
-function Invoke-Externo([string]$Programa, [string[]]$Argumentos) {
-  & $Programa @Argumentos
-  if ($LASTEXITCODE -ne 0) { Stop-ConError "falló '$Programa $($Argumentos -join ' ')' (código $LASTEXITCODE)." }
-}
-
-# Igual que Invoke-Externo, pero solo muestra la salida si algo falla.
-function Invoke-Silencioso([string]$Programa, [string[]]$Argumentos) {
-  $salida = (& $Programa @Argumentos 2>&1 | Out-String)
-  if ($LASTEXITCODE -ne 0) {
-    Write-Host $salida
-    Stop-ConError "falló '$Programa $($Argumentos -join ' ')' (código $LASTEXITCODE)."
-  }
-}
-
 function Install-ConWinget([string]$Id, [string]$Nombre) {
   if (-not (Test-Comando 'winget')) {
     Stop-ConError "falta $Nombre y esta computadora no tiene winget. Instala $Nombre a mano y vuelve a abrir iniciar.cmd."
@@ -98,50 +86,133 @@ function Install-ConWinget([string]$Id, [string]$Nombre) {
   Update-RutaSistema
 }
 
-function Get-VersionMayor([string]$Programa) {
-  if (-not (Test-Comando $Programa)) { return 0 }
-  $texto = (& $Programa --version 2>$null | Select-Object -Last 1)
-  if ("$texto" -match '(\d+)\.') { return [int]$Matches[1] }
-  return 0
-}
-
 function Test-DockerListo {
   & cmd.exe /d /c 'docker info >nul 2>&1'
   return ($LASTEXITCODE -eq 0)
 }
 
-function Test-DependenciasSanas {
-  $muestras = @(
-    'node_modules\dotenv-cli\package.json',
-    'node_modules\turbo\package.json',
-    'apps\admin\node_modules\next\package.json',
-    'apps\portal\node_modules\next\package.json',
-    'packages\quentli\node_modules\tsx\package.json'
+# docker compose con la configuración de producción de este equipo.
+function Invoke-Compose([string[]]$Argumentos) {
+  & docker compose -p $Proyecto --env-file $ArchivoEnv -f docker-compose.prod.yml --profile tls @Argumentos
+}
+
+function Invoke-ComposeSeguro([string[]]$Argumentos, [string]$Que) {
+  Invoke-Compose $Argumentos
+  if ($LASTEXITCODE -ne 0) { Stop-ConError "$Que (código $LASTEXITCODE)." }
+}
+
+# Compila la versión confirmada en git (HEAD), nunca los cambios a medias de la carpeta. Sin git
+# (por ejemplo, un .zip descargado) compila la carpeta tal cual.
+function Build-Imagenes {
+  $commit = (& git -C $Raiz rev-parse --short HEAD 2>$null)
+  if ($LASTEXITCODE -ne 0 -or -not $commit) {
+    Write-Aviso 'Esta carpeta no es un repositorio git: se compila tal cual.'
+    Invoke-ComposeSeguro @('build') 'falló la compilación'
+    return
+  }
+  Write-Aviso "Se compila la versión confirmada en git ($commit)."
+  if (& git -C $Raiz status --porcelain --untracked-files=no 2>$null) {
+    Write-Aviso 'Los cambios sin commit de esta carpeta no se incluyen.'
+  }
+  $tar = Join-Path $CarpetaDatos 'codigo.tar'
+  & git -C $Raiz archive --format=tar -o $tar HEAD
+  if ($LASTEXITCODE -ne 0) { Stop-ConError 'no pude empaquetar el código desde git.' }
+  $fallo = $false
+  $objetivos = [ordered]@{ 'migrator' = 'ruizos-migrator:local'; 'runner' = 'ruizos-app:local' }
+  foreach ($objetivo in $objetivos.Keys) {
+    # cmd.exe pasa el .tar byte a byte; las tuberías de PowerShell 5.1 lo corromperían.
+    & cmd.exe /d /c "docker build --target $objetivo -t $($objetivos[$objetivo]) - < `"$tar`""
+    if ($LASTEXITCODE -ne 0) { $fallo = $true; break }
+  }
+  Remove-Item -LiteralPath $tar -ErrorAction SilentlyContinue
+  if ($fallo) { Stop-ConError 'falló la compilación (mira el mensaje de arriba).' }
+}
+
+function New-Secreto([int]$Bytes, [string]$Formato) {
+  $datos = New-Object byte[] $Bytes
+  $generador = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $generador.GetBytes($datos) } finally { $generador.Dispose() }
+  switch ($Formato) {
+    'base64' { return [Convert]::ToBase64String($datos) }
+    'base64url' { return [Convert]::ToBase64String($datos).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+    default { return -join ($datos | ForEach-Object { $_.ToString('x2') }) }
+  }
+}
+
+function New-ConfiguracionProduccion {
+  $pg = New-Secreto 24 'base64url'
+  $app = New-Secreto 24 'base64url'
+  $lineas = @(
+    '# RuizOS en modo producción en esta computadora. Lo generó scripts/iniciar.ps1.',
+    '# Contiene secretos: guarda una copia en un lugar seguro y fuera de esta computadora.',
+    '# Sin LLAVES_CIFRADO y LLAVE_HMAC no se pueden leer los datos cifrados (CURP, RFC, documentos).',
+    'NODE_ENV=production',
+    "RUIZ_ENV_FILE=$ArchivoEnv",
+    '',
+    '# Base de datos (solo accesible dentro de Docker). Las apps usan el rol de mínimo privilegio ruiz_app.',
+    'POSTGRES_USER=ruiz',
+    'POSTGRES_DB=ruiz',
+    "POSTGRES_PASSWORD=$pg",
+    "APP_DB_PASSWORD=$app",
+    "DATABASE_URL_MIGRACIONES=postgres://ruiz:$pg@db:5432/ruiz",
+    "DATABASE_URL=postgres://ruiz_app:$app@db:5432/ruiz",
+    '',
+    '# Direcciones (HTTPS con Caddy y certificado local).',
+    "ADMIN_URL=$AdminUrl",
+    "PORTAL_URL=$PortalUrl",
+    'ADMIN_DOMAIN=admin.localhost',
+    'PORTAL_DOMAIN=portal.localhost',
+    '# Caddy solo escucha en esta computadora (no en la red local).',
+    'CADDY_ESCUCHA=127.0.0.1:',
+    'ADMIN_PORT=3300',
+    'PORTAL_PORT=3301',
+    'TRUST_CLOUDFLARE=false',
+    '',
+    '# Llaves de esta instalación.',
+    "BETTER_AUTH_SECRET=$(New-Secreto 32 'base64url')",
+    "LLAVES_CIFRADO=v1:$(New-Secreto 32 'base64')",
+    "LLAVE_HMAC=$(New-Secreto 32 'base64')",
+    "CRON_SECRET=$(New-Secreto 32 'hex')",
+    "STORAGE_URL_SECRET=$(New-Secreto 32 'base64url')",
+    "BACKUP_EXPORT_PASSPHRASE=$(New-Secreto 24 'base64url')",
+    '',
+    '# Documentos y respaldos (cifrados en reposo).',
+    'STORAGE_PROVIDER=local',
+    'STORAGE_LOCAL_DIR=.storage',
+    'BACKUP_DIR=.backups',
+    'STORAGE_ENCRYPT_AT_REST=true',
+    'STORAGE_HOST_DIR=./.produccion/storage',
+    'BACKUP_HOST_DIR=./.produccion/backups',
+    '',
+    '# Pagos en línea con Quentli: PENDIENTE de la cuenta productiva de la empresa.',
+    '# Mientras tanto los cobros en línea no funcionan (dominio .invalid: no sale ninguna petición).',
+    '# Reemplaza las tres líneas con los datos de Quentli y vuelve a abrir iniciar.cmd.',
+    'QUENTLI_API_URL=https://quentli.invalid',
+    'QUENTLI_API_KEY=PENDIENTE-cuenta-productiva-de-Quentli',
+    "QUENTLI_WEBHOOK_SECRET=$(New-Secreto 24 'hex')",
+    '',
+    '# Correo: PENDIENTE del servidor SMTP de la empresa. Mientras tanto los correos (invitaciones,',
+    '# recuperación de contraseña, alertas) solo quedan en el registro: docker compose -p ruizos logs admin',
+    '# Para enviarlos de verdad, quita ALLOW_CONSOLE_EMAIL y completa SMTP_* (o RESEND_API_KEY).',
+    'ALLOW_CONSOLE_EMAIL=true',
+    'EMAIL_FROM=Ruiz Inmobiliaria <no-responder@ruiz.local>',
+    '# SMTP_HOST=',
+    '# SMTP_PORT=587',
+    '# SMTP_USER=',
+    '# SMTP_PASS=',
+    '# SMTP_SECURE=false',
+    '# ALERTA_EMAIL=',
+    '',
+    '# Privacidad.',
+    'AVISO_PRIVACIDAD_VERSION=JU-FO-001 REV 1',
+    '# RETENCION_MESES_INACTIVIDAD queda vacío hasta que lo confirme el área legal.',
+    '',
+    '# MinIO no se usa (perfil minio apagado), pero docker-compose.prod.yml exige estas variables.',
+    "MINIO_ROOT_USER=ruiz-$(New-Secreto 6 'hex')",
+    "MINIO_ROOT_PASSWORD=$(New-Secreto 24 'base64url')"
   )
-  foreach ($m in $muestras) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Raiz $m))) { return $false }
-  }
-  return $true
-}
-
-function Remove-NodeModules {
-  $carpetas = @(Join-Path $Raiz 'node_modules')
-  foreach ($grupo in 'apps', 'packages') {
-    Get-ChildItem -LiteralPath (Join-Path $Raiz $grupo) -Directory | ForEach-Object {
-      $carpetas += (Join-Path $_.FullName 'node_modules')
-    }
-  }
-  foreach ($c in $carpetas) {
-    # rmdir borra los enlaces de pnpm sin entrar en ellos; Remove-Item de PowerShell 5.1 los sigue
-    # y podría borrar el código de los paquetes enlazados.
-    if (Test-Path -LiteralPath $c) { & cmd.exe /d /c "rmdir /s /q `"$c`"" }
-  }
-}
-
-function Get-NumeroAdmins {
-  $r = & docker compose exec -T db psql -U ruiz -d ruiz -tAc "select count(*) from perfiles_staff where rol = 'admin' and activo"
-  if ($LASTEXITCODE -ne 0) { Stop-ConError 'no pude consultar la base local.' }
-  return [int]("$r".Trim())
+  # Sin BOM y con LF: el lector de env_file de Docker no ignora el BOM.
+  [IO.File]::WriteAllText($RutaEnv, (($lineas -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
 }
 
 function Read-Clave([string]$Pregunta) {
@@ -156,9 +227,18 @@ function Confirm-Accion([string]$Pregunta) {
   return ($r -eq 's' -or $r -eq 'si' -or $r -eq 'sí')
 }
 
-function New-AdministradorPropio {
+function Get-NumeroAdmins {
+  $tabla = Invoke-Compose @('exec', '-T', 'db', 'psql', '-U', 'ruiz', '-d', 'ruiz', '-tAc', "select to_regclass('public.perfiles_staff') is not null")
+  if ($LASTEXITCODE -ne 0) { Stop-ConError 'no pude consultar la base de datos.' }
+  if ("$tabla".Trim() -ne 't') { return 0 }
+  $r = Invoke-Compose @('exec', '-T', 'db', 'psql', '-U', 'ruiz', '-d', 'ruiz', '-tAc', "select count(*) from perfiles_staff where rol = 'admin' and activo")
+  if ($LASTEXITCODE -ne 0) { Stop-ConError 'no pude consultar la base de datos.' }
+  return [int]("$r".Trim())
+}
+
+function New-AdministradorInicial {
   Write-Host ''
-  Write-Host '    Datos de tu administrador. Se guardan solo en la base local, no en archivos.'
+  Write-Host '    Crea tu cuenta de administrador. La contraseña se escribe oculta y no se guarda en archivos.'
   $nombre = (Read-Host -Prompt '    Nombre completo').Trim()
   if (-not $nombre) { $nombre = 'Administrador Principal' }
   do {
@@ -172,12 +252,13 @@ function New-AdministradorPropio {
     break
   }
 
-  # init-admin lee estas variables antes que las de .env; se borran en cuanto termina.
+  # Se pasan al contenedor como variables de este proceso (-e NOMBRE sin valor): no tocan el disco
+  # ni la línea de comandos, y se borran al terminar.
   $env:INIT_ADMIN_NOMBRE = $nombre
   $env:INIT_ADMIN_EMAIL = $correo
   $env:INIT_ADMIN_PASSWORD = $clave
   try {
-    $salida = (& pnpm db:init-admin 2>&1 | Out-String)
+    $salida = (Invoke-Compose @('run', '--rm', '-e', 'INIT_ADMIN_NOMBRE', '-e', 'INIT_ADMIN_EMAIL', '-e', 'INIT_ADMIN_PASSWORD', 'migrate') 2>&1 | Out-String)
     $codigo = $LASTEXITCODE
   } finally {
     Remove-Item Env:INIT_ADMIN_NOMBRE, Env:INIT_ADMIN_EMAIL, Env:INIT_ADMIN_PASSWORD -ErrorAction SilentlyContinue
@@ -192,42 +273,69 @@ function New-AdministradorPropio {
   return $correo
 }
 
-function Reset-BaseLocal {
+function Wait-Servicios {
+  $limite = (Get-Date).AddMinutes(5)
+  while ($true) {
+    $estado = @{}
+    foreach ($linea in (Invoke-Compose @('ps', '--all', '--format', '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}'))) {
+      $p = "$linea".Split('|')
+      if ($p.Count -ge 4) { $estado[$p[0]] = $p }
+    }
+    if ($estado['migrate'] -and $estado['migrate'][1] -eq 'exited' -and $estado['migrate'][3] -ne '0') {
+      Invoke-Compose @('logs', '--tail', '40', 'migrate')
+      Stop-ConError 'fallaron las migraciones (mira el registro de arriba).'
+    }
+    $listos = ($estado['admin'] -and $estado['admin'][2] -eq 'healthy') -and
+      ($estado['portal'] -and $estado['portal'][2] -eq 'healthy') -and
+      ($estado['caddy'] -and $estado['caddy'][1] -eq 'running')
+    if ($listos) { return }
+    if ((Get-Date) -gt $limite) {
+      Invoke-Compose @('ps', '--all')
+      Invoke-Compose @('logs', '--tail', '30', 'admin', 'portal', 'caddy')
+      Stop-ConError 'los servicios no quedaron listos en 5 minutos (mira el estado y el registro de arriba).'
+    }
+    Start-Sleep -Seconds 3
+  }
+}
+
+function Install-CertificadoLocal {
+  $ruta = Join-Path $CarpetaDatos 'certificado-raiz-local.crt'
+  $limite = (Get-Date).AddSeconds(60)
+  do {
+    Invoke-Compose @('cp', 'caddy:/data/caddy/pki/authorities/local/root.crt', $ruta) *> $null
+    if (Test-Path -LiteralPath $ruta) { break }
+    Start-Sleep -Seconds 2
+  } while ((Get-Date) -lt $limite)
+  if (-not (Test-Path -LiteralPath $ruta)) {
+    Write-Aviso 'No encontré el certificado local de Caddy; el navegador mostrará una advertencia de seguridad.'
+    return
+  }
+  $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $ruta
+  if (Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Thumbprint -eq $cert.Thumbprint }) {
+    Write-Bien 'El navegador ya confía en el certificado local.'
+    return
+  }
   Write-Host ''
-  Write-Aviso 'Esto borra la base local completa: usuarios, clientes, ventas, pagos y catálogo. No se puede deshacer.'
-  $r = Read-Host -Prompt '    Escribe BORRAR para confirmar'
-  if ($r -cne 'BORRAR') { Stop-ConError 'cancelado; la base quedó igual.' }
-  Invoke-Silencioso 'docker' @('compose', 'down', '--volumes')
-  Invoke-Silencioso 'pnpm' @('db:up')
-  Invoke-Silencioso 'pnpm' @('db:migrate')
-  Write-Bien 'Base borrada y creada de nuevo.'
+  Write-Host '    Para que el navegador abra https://admin.localhost sin advertencias hay que confiar en la'
+  Write-Host '    autoridad de certificados local que creó esta instalación (solo emite para *.localhost en'
+  Write-Host '    esta computadora). Windows te pedirá confirmarlo en una ventana aparte.'
+  if (-not (Confirm-Accion 'Instalar el certificado local para tu usuario de Windows?')) {
+    Write-Aviso 'Sin instalar: el navegador mostrará una advertencia. Puedes instalarlo después volviendo a abrir iniciar.cmd.'
+    return
+  }
+  try {
+    $null = Import-Certificate -FilePath $ruta -CertStoreLocation Cert:\CurrentUser\Root -ErrorAction Stop
+    Write-Bien 'Certificado instalado. Si el navegador ya estaba abierto, ciérralo y vuelve a abrirlo.'
+  } catch {
+    Write-Aviso 'No se instaló el certificado; el navegador mostrará una advertencia de seguridad.'
+  }
 }
 
 Write-Host ''
-Write-Host 'RuizOS: arranque local' -ForegroundColor White
+Write-Host 'RuizOS: versión comercial en esta computadora' -ForegroundColor White
 Write-Host "Carpeta: $Raiz"
 
-# 1. Herramientas -------------------------------------------------------------------------------
-
-Write-Paso 'Node.js 24'
-if ((Get-VersionMayor 'node') -lt 24) {
-  Install-ConWinget 'OpenJS.NodeJS.24' 'Node.js 24'
-  if ((Get-VersionMayor 'node') -lt 24) {
-    Stop-ConError 'Node.js 24 quedó instalado, pero esta ventana todavía no lo ve. Ciérrala y vuelve a abrir iniciar.cmd.'
-  }
-}
-Write-Bien "Node.js $(& node --version)"
-
-Write-Paso 'pnpm 11'
-if ((Get-VersionMayor 'pnpm') -lt 11) {
-  Write-Aviso 'Instalando pnpm 11 con npm...'
-  Invoke-Externo 'npm' @('install', '--global', 'pnpm@11')
-  Update-RutaSistema
-  if ((Get-VersionMayor 'pnpm') -lt 11) {
-    Stop-ConError 'pnpm quedó instalado, pero esta ventana todavía no lo ve. Ciérrala y vuelve a abrir iniciar.cmd.'
-  }
-}
-Write-Bien "pnpm $(& pnpm --version | Select-Object -Last 1)"
+# 1. Docker ---------------------------------------------------------------------------------------
 
 Write-Paso 'Docker Desktop'
 $dockerExe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
@@ -255,139 +363,76 @@ if (-not (Test-DockerListo)) {
 }
 Write-Bien 'Docker está corriendo.'
 
-# 2. Dependencias -------------------------------------------------------------------------------
-
-Write-Paso 'Dependencias del proyecto'
-if ($Reparar) {
-  Write-Aviso 'Borrando node_modules para reinstalar desde cero...'
-  Remove-NodeModules
-}
-Invoke-Externo 'pnpm' @('install', '--frozen-lockfile')
-if (-not (Test-DependenciasSanas)) {
-  Write-Aviso 'Hay dependencias rotas (pasa al copiar el proyecto junto con node_modules). Reinstalando desde cero...'
-  Remove-NodeModules
-  Invoke-Externo 'pnpm' @('install', '--frozen-lockfile')
-  if (-not (Test-DependenciasSanas)) { Stop-ConError 'las dependencias siguen incompletas después de reinstalar.' }
-}
-Write-Bien 'Dependencias listas.'
-
-# 3. Configuración ------------------------------------------------------------------------------
-
-Write-Paso 'Configuración (.env)'
-if (Test-Path -LiteralPath (Join-Path $Raiz '.env')) {
-  Write-Bien 'Ya existe .env; se usa tal cual.'
-} else {
-  Invoke-Silencioso 'node' @('scripts/setup-entorno.mjs', '--solo-env')
-  Write-Bien 'Se creó .env con llaves únicas para esta computadora.'
-  Write-Aviso 'Guarda una copia de .env en un lugar seguro: sin LLAVES_CIFRADO no se pueden leer los datos cifrados.'
-}
-
-# 4. Base de datos ------------------------------------------------------------------------------
-
-Write-Paso 'Base de datos (PostgreSQL en Docker, puerto 5433)'
-Invoke-Silencioso 'pnpm' @('db:up')
-Invoke-Silencioso 'pnpm' @('db:migrate')
-Write-Bien 'Base lista y con todas las migraciones.'
-
-# 5. Usuarios -----------------------------------------------------------------------------------
-
-Write-Paso 'Usuarios'
-$admins = Get-NumeroAdmins
-$preguntado = $false
-if (-not $Modo) {
-  $preguntado = $true
-  if ($admins -gt 0) {
-    Write-Host "    La base ya tiene $admins administrador(es) y sus datos."
-    Write-Host '    [Enter] Seguir con los usuarios y datos actuales'
-    Write-Host '    [D]     Cargar datos de demostración (borra usuarios, clientes, ventas y catálogo de esta base)'
-    Write-Host '    [R]     Borrar la base completa y crear mi propio administrador'
-    $r = (Read-Host -Prompt '    Elige').Trim().ToUpper()
-    if ($r -eq 'D') { $Modo = 'demo' } elseif ($r -eq 'R') { $Modo = 'reiniciar' } else { $Modo = 'continuar' }
+if ($Detener) {
+  if (Test-Path -LiteralPath $RutaEnv) {
+    Write-Paso 'Apagando RuizOS (los datos se conservan)'
+    Invoke-ComposeSeguro @('down') 'no se pudo apagar'
+    Write-Bien 'Apagado.'
   } else {
-    Write-Host '    La base no tiene administrador. ¿Cómo quieres empezar?'
-    Write-Host '    [1] Con mi propio administrador (base vacía, para usarlo de verdad)'
-    Write-Host '    [2] Con datos de demostración ficticios (para probar o mostrar el sistema)'
-    do { $r = (Read-Host -Prompt '    Elige 1 o 2').Trim() } until ($r -eq '1' -or $r -eq '2')
-    if ($r -eq '1') { $Modo = 'propio' } else { $Modo = 'demo' }
+    Write-Bien 'RuizOS no está instalado en esta carpeta.'
   }
+  exit 0
 }
+
+# 2. Configuración --------------------------------------------------------------------------------
+
+Write-Paso "Configuración ($ArchivoEnv)"
+foreach ($c in @($CarpetaDatos, (Join-Path $CarpetaDatos 'storage'), (Join-Path $CarpetaDatos 'backups'))) {
+  if (-not (Test-Path -LiteralPath $c)) { $null = New-Item -ItemType Directory -Path $c }
+}
+if (Test-Path -LiteralPath $RutaEnv) {
+  Write-Bien "Ya existe $ArchivoEnv; se usa tal cual."
+} else {
+  New-ConfiguracionProduccion
+  Write-Bien "Se creó $ArchivoEnv con llaves únicas para esta instalación."
+  Write-Aviso "Guarda una copia de $ArchivoEnv fuera de esta computadora: sin sus llaves no se pueden leer los datos cifrados."
+}
+
+# 3. Imágenes -------------------------------------------------------------------------------------
+
+Write-Paso 'Compilación de producción'
+& cmd.exe /d /c 'docker image inspect ruizos-app:local ruizos-migrator:local >nul 2>&1'
+if ($LASTEXITCODE -ne 0 -or $Recompilar) {
+  Write-Aviso 'Compilando las imágenes. La primera vez tarda varios minutos.'
+  Build-Imagenes
+}
+Write-Bien 'Imágenes listas.'
+
+# 4. Base de datos y administrador ----------------------------------------------------------------
+
+Write-Paso 'Base de datos'
+Invoke-ComposeSeguro @('up', '-d', '--wait', 'db') 'no arrancó la base de datos'
+Write-Bien 'Base de datos corriendo (solo accesible dentro de Docker).'
 
 $correoAdmin = $null
-$cuentaNueva = $false
-switch ($Modo) {
-  'reiniciar' {
-    Reset-BaseLocal
-    $correoAdmin = New-AdministradorPropio
-    $cuentaNueva = $true
-  }
-  'propio' {
-    if ($admins -gt 0) {
-      Write-Aviso 'La base ya tiene administrador; no se crea otro. Para empezar de cero usa la opción R (o -Modo reiniciar).'
-    } else {
-      $correoAdmin = New-AdministradorPropio
-      $cuentaNueva = $true
-    }
-  }
-  'demo' {
-    if ($admins -gt 0 -and $preguntado -and -not (Confirm-Accion 'Se borrarán los usuarios y datos actuales de la base local. ¿Seguro?')) {
-      Stop-ConError 'cancelado; la base quedó igual.'
-    }
-    Invoke-Silencioso 'pnpm' @('db:seed')
-    Write-Bien 'Datos de demostración cargados.'
-    $cuentaNueva = $true
-  }
-  default { Write-Bien 'Se conservan los usuarios y datos actuales.' }
+if ((Get-NumeroAdmins) -eq 0) {
+  Write-Paso 'Primer administrador'
+  $correoAdmin = New-AdministradorInicial
 }
 
-# 6. Arranque -----------------------------------------------------------------------------------
+# 5. Arranque -------------------------------------------------------------------------------------
+
+Write-Paso 'Arrancando admin, portal, tareas programadas y HTTPS'
+Invoke-ComposeSeguro @('up', '-d') 'no arrancaron los servicios'
+Wait-Servicios
+Write-Bien 'Todo está corriendo.'
+
+Write-Paso 'Certificado HTTPS local'
+Install-CertificadoLocal
 
 Write-Paso 'Listo'
 Write-Host "    Admin:  $AdminUrl"
 Write-Host "    Portal: $PortalUrl"
 if ($correoAdmin) {
-  Write-Host "    Entra al admin con $correoAdmin y la contraseña que escribiste."
-} elseif ($Modo -eq 'demo') {
-  Write-Host '    Admin: botón "Autocompletar admin demo" en la pantalla de inicio de sesión.'
-  Write-Host '    Portal: botón "Autocompletar cuenta demo".'
+  Write-Host "    Entra con $correoAdmin. La primera vez el sistema te pide activar la verificación en"
+  Write-Host '    dos pasos (escanea el QR con Google Authenticator, Microsoft Authenticator o similar,'
+  Write-Host '    y guarda los códigos de respaldo) y cambiar la contraseña inicial.'
 }
-if ($cuentaNueva) {
-  Write-Host '    En el primer inicio de sesión el admin te pide activar la verificación en dos pasos:'
-  Write-Host '    escanea el código QR con Google Authenticator, Microsoft Authenticator o similar,'
-  Write-Host '    y después cambia la contraseña inicial.'
-}
-Write-Host '    Usa siempre "localhost" (no 127.0.0.1): el inicio de sesión rechaza esa dirección.'
-
-if ($SoloPreparar) {
-  Write-Host ''
-  Write-Host '    Todo preparado. Para arrancar, vuelve a abrir iniciar.cmd.'
-  exit 0
-}
-
-$ocupado = Get-NetTCPConnection -State Listen -LocalPort 3000, 3001 -ErrorAction SilentlyContinue
-if ($ocupado) {
-  Write-Aviso 'Los puertos 3000 o 3001 ya están en uso: parece que RuizOS ya está corriendo en otra ventana.'
-  if (-not $SinNavegador) { Start-Process $AdminUrl }
-  exit 0
-}
-
-if (-not $SinNavegador) {
-  # Abre el navegador cuando el admin ya responde.
-  $null = Start-Job -ArgumentList $AdminUrl -ScriptBlock {
-    param($url)
-    $limite = (Get-Date).AddMinutes(5)
-    while ((Get-Date) -lt $limite) {
-      try {
-        $null = Invoke-WebRequest -Uri "$url/login" -UseBasicParsing -TimeoutSec 60
-        Start-Process $url
-        return
-      } catch {
-        Start-Sleep -Seconds 2
-      }
-    }
-  }
-}
-
+Write-Host '    RuizOS sigue corriendo aunque cierres esta ventana. Para apagarlo: iniciar.cmd -Detener'
 Write-Host ''
-Write-Host '    Arrancando. La primera carga tarda unos segundos. Para detener todo: Ctrl+C.' -ForegroundColor Cyan
-& pnpm exec turbo run dev mock
-exit $LASTEXITCODE
+Write-Aviso 'Pendiente para operar con clientes reales:'
+Write-Aviso "  - Pagos en línea: faltan las credenciales productivas de Quentli ($ArchivoEnv)."
+Write-Aviso "  - Correo: falta el servidor SMTP; hoy los correos solo quedan en el registro ($ArchivoEnv)."
+
+if (-not $SinNavegador) { Start-Process $AdminUrl }
+exit 0
