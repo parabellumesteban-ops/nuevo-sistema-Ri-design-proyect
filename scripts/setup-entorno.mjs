@@ -169,6 +169,12 @@ async function prepararEnv({ regenerar }) {
     llavesActualizadas.push('STORAGE_URL_SECRET')
   }
 
+  const backupPassphrase = actual.get('BACKUP_EXPORT_PASSPHRASE') ?? ''
+  if (regenerar || backupPassphrase.length < 16) {
+    contenido = upsertVariableEnv(contenido, 'BACKUP_EXPORT_PASSPHRASE', randomBytes(24).toString('base64url'))
+    llavesActualizadas.push('BACKUP_EXPORT_PASSPHRASE')
+  }
+
   if (llavesActualizadas.length > 0 || envCreado) {
     await writeFile(RUTA_ENV, contenido, 'utf8')
   }

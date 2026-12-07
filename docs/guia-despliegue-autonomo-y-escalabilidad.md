@@ -16,7 +16,7 @@
 | Capa | Tecnología en `ruiz-v2` | Propiedad / Autonomía |
 |---|---|---|
 | **Identidad, 2FA y rate-limiting** | Better Auth + PostgreSQL 17 (`sesiones`, `dos_factores`, `limites_peticiones`) | **100 % propio** (sin Auth0, Clerk, Redis ni Upstash externos) |
-| **Base de datos y auditoría** | PostgreSQL 17 con 19 triggers inmutables y rol mínimo privilegio `ruiz_app` | **100 % propio** (sin Supabase ni RDS obligatorio) |
+| **Base de datos y auditoría** | PostgreSQL 17 con 23 triggers inmutables y rol mínimo privilegio `ruiz_app` | **100 % propio** (sin Supabase ni RDS obligatorio; RPO ≤ 24 h sin PITR según D9) |
 | **Expedientes, INEs y contratos PDF** | `.storage` local (o **MinIO** propio en perfil `minio`) con cifrado **`AES-256-GCM` en reposo (`RUIZDOC1`)** y AAD ligado a ruta | **100 % propio** (ilegible incluso si roban el disco físico) |
 | **Proxy inverso y TLS** | Caddy 2 (`deploy/Caddyfile`) con bloqueo externo `/api/cron/*`, limpieza `-CF-Connecting-IP` y redacción de logs | **100 % propio** (TLS extremo a extremo directo; opcional VPN Tailscale/WireGuard en `ADMIN_DOMAIN`) |
 | **Tareas programadas y respaldos** | `deploy/cron-runner.mjs` (9 crons + respaldo diario verificado + `.ruizbackup.enc`) | **100 % propio** (sin Vercel Cron ni SaaS) |
@@ -152,7 +152,7 @@ ss -tulpn | grep -E ':(80|443|3000|3001|5432)\b'
 1. Confirmar `https://admin.tudominio.mx/api/salud` y `https://tudominio.mx/api/salud` responden `HTTP 200` (`"ok": true, "db": "ok"`).
 2. Confirmar que `curl -i https://admin.tudominio.mx/api/cron/vencer-apartados` devuelve **`HTTP 403`** desde Internet (bloqueado por Caddy).
 3. Iniciar sesión con `INIT_ADMIN_EMAIL`, activar **2FA TOTP**, guardar códigos de respaldo en la bóveda de Dirección y completar el cambio obligatorio de contraseña.
-4. Abrir `/integridad`: confirmar **`Sistema íntegro (6/6 auditorías)`** y **`19 / 19 activos`** en triggers SQL.
+4. Abrir `/integridad`: confirmar **`Sistema íntegro (6/6 auditorías)`** y **`23 / 23 activos`** en triggers SQL.
 5. Ejecutar el primer respaldo y probar exportación cifrada:
    ```bash
    docker compose -f docker-compose.prod.yml --profile ops run --rm backup
@@ -183,7 +183,8 @@ pnpm install --frozen-lockfile
 # Copiar .env productivo (o las llaves LLAVES_CIFRADO, LLAVE_HMAC y BACKUP_EXPORT_PASSPHRASE) con chmod 600
 docker compose -f docker-compose.prod.yml up -d --wait db
 pnpm backup:import -- --archivo /ruta/al/respaldo-<fecha>.ruizbackup.enc
-pnpm backup:restore -- --dir .backups/respaldo-<fecha>
+# Detener admin, portal y cron si existen en ese host antes de restaurar (en producción agregar --confirmar-produccion):
+pnpm backup:restore -- --dir .backups/respaldo-<fecha> --confirmar-restauracion --confirmar-bd ruiz
 ```
 
 ---

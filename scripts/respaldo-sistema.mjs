@@ -19,11 +19,13 @@ import {
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto'
-import { closeSync, createReadStream, existsSync, openSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { closeSync, createReadStream, createWriteStream, existsSync, openSync, rmSync } from 'node:fs'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { Readable, Writable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib'
 
 const RAIZ = process.cwd()
 const DIR_RESPALDOS = path.resolve(RAIZ, process.env.BACKUP_DIR ?? '.backups')
@@ -31,7 +33,68 @@ const DIR_STORAGE = path.resolve(RAIZ, process.env.STORAGE_LOCAL_DIR ?? '.storag
 const MAGIC_PORTATIL = Buffer.from('RUIZBK1\0', 'ascii')
 const SCRYPT_OPCIONES = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
 const MAX_BYTES_DESCOMPRIMIDO = 512 * 1024 * 1024
+const MAX_BYTES_ENCABEZADO_PORTATIL = 16 * 1024 * 1024
+const DEFAULT_MAX_BYTES_IMPORTACION_STREAM = 64 * 1024 * 1024 * 1024
+const DEFAULT_MIN_BYTES_LIBRES = 256 * 1024 * 1024
 const MINIMO_RESPALDOS_CONSERVADOS = 3
+const RUTAS_TEMPORALES_ACTIVAS = new Set()
+
+function registrarRutaTemporal(ruta) {
+  RUTAS_TEMPORALES_ACTIVAS.add(ruta)
+}
+
+function desregistrarRutaTemporal(ruta) {
+  RUTAS_TEMPORALES_ACTIVAS.delete(ruta)
+}
+
+function limpiarRutasTemporalesSync() {
+  for (const ruta of RUTAS_TEMPORALES_ACTIVAS) {
+    try {
+      rmSync(ruta, { recursive: true, force: true })
+    } catch {
+      // Mejor esfuerzo al recibir señal de terminación.
+    }
+  }
+  RUTAS_TEMPORALES_ACTIVAS.clear()
+}
+
+async function verificarEspacioLibre(directorio, bytesRequeridosMinimos = 0) {
+  await mkdir(directorio, { recursive: true })
+  const pisoEnv = Number(process.env.BACKUP_MIN_FREE_BYTES)
+  const piso = Number.isFinite(pisoEnv) && pisoEnv >= 0 ? pisoEnv : DEFAULT_MIN_BYTES_LIBRES
+  const requerido = Math.max(piso, bytesRequeridosMinimos)
+  const info = await statfs(directorio)
+  const libre = Number(info.bavail) * Number(info.bsize)
+  if (Number.isFinite(libre) && libre < requerido) {
+    throw new Error(
+      `Espacio libre insuficiente en disco para respaldo/importación (${libre} bytes disponibles, se requieren al menos ${requerido} bytes).`,
+    )
+  }
+}
+
+async function limpiarTemporalesAntiguos(directorio, edadMaxMs = 3600_000) {
+  if (!existsSync(directorio)) return
+  const limite = Date.now() - edadMaxMs
+  const entradas = await readdir(directorio, { withFileTypes: true }).catch(() => [])
+  for (const entrada of entradas) {
+    if (
+      !entrada.name.startsWith('.respaldo-tmp-') &&
+      !entrada.name.startsWith('.import-') &&
+      !entrada.name.startsWith('.storage-restore-tmp-')
+    ) {
+      continue
+    }
+    const ruta = path.join(directorio, entrada.name)
+    try {
+      const st = await stat(ruta)
+      if (st.mtimeMs < limite) {
+        await rm(ruta, { recursive: true, force: true })
+      }
+    } catch {
+      // Ignorar entradas ya removidas.
+    }
+  }
+}
 
 function esHostLocal(databaseUrl) {
   try {
@@ -171,14 +234,19 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
       ? 'STORAGE_PROVIDER=s3 activo; respaldo-sistema respalda almacenamiento local (.storage). Respalda tu bucket S3/R2 de forma separada.'
       : undefined
 
+  await verificarEspacioLibre(DIR_RESPALDOS, DEFAULT_MIN_BYTES_LIBRES)
+  await limpiarTemporalesAntiguos(DIR_RESPALDOS)
+
   const ahora = new Date()
   const marca = ahora.toISOString().replace(/[:.]/g, '-')
+  const carpetaStaging = path.join(DIR_RESPALDOS, `.respaldo-tmp-${marca}-${process.pid}`)
   const carpeta = path.join(DIR_RESPALDOS, `respaldo-${marca}`)
-  const carpetaStorage = path.join(carpeta, 'storage')
+  const carpetaStorage = path.join(carpetaStaging, 'storage')
+  registrarRutaTemporal(carpetaStaging)
   await mkdir(carpetaStorage, { recursive: true })
 
   try {
-    const rutaDump = path.join(carpeta, 'base-datos.dump')
+    const rutaDump = path.join(carpetaStaging, 'base-datos.dump')
     await ejecutarPgDump(databaseUrl, rutaDump)
     const infoDump = await stat(rutaDump)
     if (infoDump.size <= 0) {
@@ -210,16 +278,19 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
     }
 
     const hmacSha256 = firmarManifiesto(cuerpo, llaveHmac)
-    await writeFile(path.join(carpeta, 'manifiesto-integridad.json'), `${JSON.stringify({ cuerpo, hmacSha256 }, null, 2)}\n`, 'utf8')
+    await writeFile(path.join(carpetaStaging, 'manifiesto-integridad.json'), `${JSON.stringify({ cuerpo, hmacSha256 }, null, 2)}\n`, 'utf8')
 
     let verificacionInfo
     if (verificar) {
-      const verificado = await verificarRespaldo(carpeta, { silencioso: true })
+      const verificado = await verificarRespaldo(carpetaStaging, { silencioso: true })
       verificacionInfo = {
         verificado: true,
         tablasCriticasVerificadas: verificado?.tablasCriticasVerificadas ?? 0,
       }
     }
+
+    await rename(carpetaStaging, carpeta)
+    desregistrarRutaTemporal(carpetaStaging)
 
     let retencionInfo
     if (retenerDias !== null) {
@@ -244,7 +315,8 @@ async function ejecutarRespaldo({ verificar = false, retenerDias = null } = {}) 
       ),
     )
   } catch (err) {
-    await rm(carpeta, { recursive: true, force: true }).catch(() => { })
+    await rm(carpetaStaging, { recursive: true, force: true }).catch(() => { })
+    desregistrarRutaTemporal(carpetaStaging)
     throw err
   }
 }
@@ -358,17 +430,81 @@ async function verificarRespaldo(dirEspecifico, opciones = { silencioso: false }
   }
 }
 
-async function ejecutarPgRestore(databaseUrl, rutaDump) {
-  const sqlLimpieza = 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; DROP SCHEMA IF EXISTS drizzle CASCADE;'
+function urlConBaseDatos(databaseUrl, nombreBd) {
+  const parsed = new globalThis.URL(databaseUrl)
+  parsed.pathname = `/${nombreBd}`
+  return parsed.toString()
+}
+
+function validarIdentificadorBd(nombreBd) {
+  if (!/^[A-Za-z0-9_]{1,63}$/.test(nombreBd)) {
+    throw new Error(`Nombre de base de datos inválido para restauración: "${nombreBd}".`)
+  }
+  return nombreBd
+}
+
+export function validarConfirmacionRestauracion({
+  databaseUrl,
+  confirmarRestauracion = false,
+  confirmarBd,
+  confirmarProduccion = false,
+  nodeEnv = process.env.NODE_ENV,
+}) {
+  if (!databaseUrl) {
+    throw new Error('Falta DATABASE_URL o DATABASE_URL_MIGRACIONES en el entorno para restaurar la base de datos.')
+  }
+  const parsed = new globalThis.URL(databaseUrl)
+  const dbName = validarIdentificadorBd(parsed.pathname.replace(/^\/+/, '') || 'ruiz')
+  if (!confirmarRestauracion) {
+    throw new Error(
+      `Restauración bloqueada por seguridad (F-24). Confirma explícitamente con: --confirmar-restauracion --confirmar-bd ${dbName}`,
+    )
+  }
+  if (!confirmarBd || confirmarBd !== dbName) {
+    throw new Error(
+      `Confirmación de base destino inválida. Especifica exactamente --confirmar-bd ${dbName} (recibido: "${confirmarBd ?? ''}").`,
+    )
+  }
+  if ((nodeEnv ?? '').trim() === 'production' && !confirmarProduccion) {
+    throw new Error(
+      `Entorno de producción detectado (NODE_ENV=production). Añade --confirmar-produccion junto con --confirmar-restauracion --confirmar-bd ${dbName} para autorizar.`,
+    )
+  }
+  return { dbName }
+}
+
+function ejecutarPsql(databaseUrl, dbDestino, sqlComando, { captureStdout = false } = {}) {
+  const urlObjetivo = urlConBaseDatos(databaseUrl, dbDestino)
   try {
-    ejecutarStreaming('psql', [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-c', sqlLimpieza])
+    return ejecutarStreaming('psql', [urlObjetivo, '-v', 'ON_ERROR_STOP=1', '-tA', '-c', sqlComando], { captureStdout })
+  } catch (err) {
+    if (!debeUsarFallbackDocker(err, databaseUrl)) {
+      throw err
+    }
+  }
+
+  const parsed = new globalThis.URL(databaseUrl)
+  const dbUser = decodeURIComponent(parsed.username || 'ruiz')
+  const dbPass = decodeURIComponent(parsed.password || '')
+  const compose = argsCompose(databaseUrl)
+
+  return ejecutarStreaming(
+    'docker',
+    [...compose, 'exec', '-T', '-e', 'PGPASSWORD', 'db', 'psql', '-U', dbUser, '-d', dbDestino, '-v', 'ON_ERROR_STOP=1', '-tA', '-c', sqlComando],
+    { env: { ...process.env, PGPASSWORD: dbPass }, captureStdout },
+  )
+}
+
+function ejecutarPgRestoreEnBd(databaseUrl, dbDestino, rutaDump) {
+  const urlObjetivo = urlConBaseDatos(databaseUrl, dbDestino)
+  try {
     ejecutarStreaming('pg_restore', [
       '--single-transaction',
       '--exit-on-error',
       '--no-owner',
       '--no-privileges',
       '-d',
-      databaseUrl,
+      urlObjetivo,
       rutaDump,
     ])
     return
@@ -379,16 +515,10 @@ async function ejecutarPgRestore(databaseUrl, rutaDump) {
   }
 
   const parsed = new globalThis.URL(databaseUrl)
-  const dbName = parsed.pathname.replace(/^\/+/, '') || 'ruiz'
   const dbUser = decodeURIComponent(parsed.username || 'ruiz')
   const dbPass = decodeURIComponent(parsed.password || '')
   const compose = argsCompose(databaseUrl)
 
-  ejecutarStreaming(
-    'docker',
-    [...compose, 'exec', '-T', '-e', 'PGPASSWORD', 'db', 'psql', '-U', dbUser, '-d', dbName, '-v', 'ON_ERROR_STOP=1', '-c', sqlLimpieza],
-    { env: { ...process.env, PGPASSWORD: dbPass } },
-  )
   ejecutarStreaming(
     'docker',
     [
@@ -402,7 +532,7 @@ async function ejecutarPgRestore(databaseUrl, rutaDump) {
       '-U',
       dbUser,
       '-d',
-      dbName,
+      dbDestino,
       '--single-transaction',
       '--exit-on-error',
       '--no-owner',
@@ -412,16 +542,142 @@ async function ejecutarPgRestore(databaseUrl, rutaDump) {
   )
 }
 
-async function ejecutarRestauracion(dirEspecifico) {
+function resolverBdMantenimiento(databaseUrl, dbName) {
+  for (const candidata of ['postgres', 'template1']) {
+    if (candidata === dbName) continue
+    try {
+      ejecutarPsql(databaseUrl, candidata, 'SELECT 1;', { captureStdout: true })
+      return candidata
+    } catch {
+      // Probar siguiente BD de mantenimiento.
+    }
+  }
+  return dbName
+}
+
+function contarSesionesActivas(databaseUrl, bdMantenimiento, dbName) {
+  const salida = ejecutarPsql(
+    databaseUrl,
+    bdMantenimiento,
+    `SELECT count(*)::int FROM pg_stat_activity WHERE datname = '${dbName}' AND pid <> pg_backend_pid();`,
+    { captureStdout: true },
+  )
+  return Number.parseInt(String(salida).trim(), 10) || 0
+}
+
+function terminarSesionesBd(databaseUrl, bdMantenimiento, nombresBd) {
+  const lista = nombresBd.map((n) => `'${validarIdentificadorBd(n)}'`).join(', ')
+  ejecutarPsql(
+    databaseUrl,
+    bdMantenimiento,
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN (${lista}) AND pid <> pg_backend_pid();`,
+    { captureStdout: true },
+  )
+}
+
+async function ejecutarPgRestoreEnSitio(databaseUrl, dbName, rutaDump) {
+  const sqlLimpieza = 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; DROP SCHEMA IF EXISTS drizzle CASCADE;'
+  ejecutarPsql(databaseUrl, dbName, sqlLimpieza)
+  ejecutarPgRestoreEnBd(databaseUrl, dbName, rutaDump)
+}
+
+async function ejecutarPgRestoreViaTemporal(databaseUrl, dbName, bdMantenimiento, rutaDump) {
+  const sufijo = `${process.pid}_${randomBytes(3).toString('hex')}`
+  const basePrefijo = dbName.slice(0, Math.max(1, 60 - sufijo.length - 5))
+  const tempDb = validarIdentificadorBd(`${basePrefijo}_rst_${sufijo}`)
+  const prevDb = validarIdentificadorBd(`${basePrefijo}_prv_${sufijo}`)
+
+  ejecutarPsql(databaseUrl, bdMantenimiento, `CREATE DATABASE "${tempDb}" TEMPLATE template0 ENCODING 'UTF8';`)
+  let intercambiada = false
+  try {
+    const sqlLimpieza = 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; DROP SCHEMA IF EXISTS drizzle CASCADE;'
+    ejecutarPsql(databaseUrl, tempDb, sqlLimpieza)
+    ejecutarPgRestoreEnBd(databaseUrl, tempDb, rutaDump)
+
+    terminarSesionesBd(databaseUrl, bdMantenimiento, [dbName, tempDb])
+    ejecutarPsql(databaseUrl, bdMantenimiento, `ALTER DATABASE "${dbName}" RENAME TO "${prevDb}";`)
+    try {
+      ejecutarPsql(databaseUrl, bdMantenimiento, `ALTER DATABASE "${tempDb}" RENAME TO "${dbName}";`)
+      intercambiada = true
+    } catch (errSwap) {
+      // Revertir renombre para no dejar el sistema sin su base original.
+      try {
+        ejecutarPsql(databaseUrl, bdMantenimiento, `ALTER DATABASE "${prevDb}" RENAME TO "${dbName}";`)
+      } catch {
+        // Mejor esfuerzo; prevalece el error original.
+      }
+      throw errSwap
+    }
+
+    try {
+      terminarSesionesBd(databaseUrl, bdMantenimiento, [prevDb])
+      ejecutarPsql(databaseUrl, bdMantenimiento, `DROP DATABASE IF EXISTS "${prevDb}";`)
+    } catch {
+      // La base restaurada ya está activa; la copia previa podrá purgarse manualmente.
+    }
+  } finally {
+    if (!intercambiada) {
+      try {
+        terminarSesionesBd(databaseUrl, bdMantenimiento, [tempDb])
+        ejecutarPsql(databaseUrl, bdMantenimiento, `DROP DATABASE IF EXISTS "${tempDb}";`)
+      } catch {
+        // Ignorar fallo de limpieza si la BD temporal ya no existe.
+      }
+    }
+  }
+}
+
+async function ejecutarRestauracion(
+  dirEspecifico,
+  {
+    confirmarRestauracion = false,
+    confirmarBd,
+    confirmarProduccion = false,
+    forzarDesconexion = false,
+    enSitio = false,
+  } = {},
+) {
   const databaseUrl = process.env.DATABASE_URL_MIGRACIONES || process.env.DATABASE_URL
-  if (!databaseUrl) throw new Error('Falta DATABASE_URL o DATABASE_URL_MIGRACIONES en el entorno para restaurar la base de datos.')
+  const { dbName } = validarConfirmacionRestauracion({
+    databaseUrl,
+    confirmarRestauracion,
+    confirmarBd,
+    confirmarProduccion,
+    nodeEnv: process.env.NODE_ENV,
+  })
 
   const verificado = await verificarRespaldo(dirEspecifico, { silencioso: true })
   if (!verificado) {
     throw new Error('No existen respaldos en .backups para restaurar. Copia la carpeta respaldo-* o especifica --dir <ruta>.')
   }
 
-  await ejecutarPgRestore(databaseUrl, verificado.dumpPath)
+  const bdMantenimiento = resolverBdMantenimiento(databaseUrl, dbName)
+  const sesionesActivas = contarSesionesActivas(databaseUrl, bdMantenimiento, dbName)
+  if (sesionesActivas > 0 && !forzarDesconexion) {
+    throw new Error(
+      `Hay ${sesionesActivas} conexión(es) activa(s) en la base "${dbName}". Detén admin, portal y cron antes de restaurar (o pasa --forzar-desconexion).`,
+    )
+  }
+
+  // Respaldo de seguridad automático previo a cualquier modificación destructiva (F-24).
+  const dirPreRestore = path.join(DIR_RESPALDOS, 'pre-restore')
+  await verificarEspacioLibre(dirPreRestore, Math.max(verificado.dumpActual.bytes, 64 * 1024 * 1024))
+  const marcaPre = new Date().toISOString().replace(/[:.]/g, '-')
+  const rutaPreRestore = path.join(dirPreRestore, `pre-restore-${marcaPre}-${dbName}.dump`)
+  await ejecutarPgDump(databaseUrl, rutaPreRestore)
+  const infoPre = await stat(rutaPreRestore)
+  if (infoPre.size <= 0) {
+    throw new Error('No se pudo crear el respaldo de seguridad previo a la restauración (0 bytes).')
+  }
+
+  if (enSitio || bdMantenimiento === dbName) {
+    if (forzarDesconexion && bdMantenimiento !== dbName) {
+      terminarSesionesBd(databaseUrl, bdMantenimiento, [dbName])
+    }
+    await ejecutarPgRestoreEnSitio(databaseUrl, dbName, verificado.dumpPath)
+  } else {
+    await ejecutarPgRestoreViaTemporal(databaseUrl, dbName, bdMantenimiento, verificado.dumpPath)
+  }
 
   await mkdir(DIR_STORAGE, { recursive: true })
   for (const item of verificado.json.cuerpo.almacenamiento.archivos) {
@@ -444,6 +700,8 @@ async function ejecutarRestauracion(dirEspecifico) {
         baseDatosBytes: verificado.dumpActual.bytes,
         tablasCriticasVerificadas: verificado.tablasCriticasVerificadas,
         archivosStorageRestaurados: verificado.json.cuerpo.almacenamiento.archivos.length,
+        respaldoPrevio: rutaPreRestore,
+        metodoRestauracion: enSitio || bdMantenimiento === dbName ? 'en_sitio' : 'base_temporal',
       },
       null,
       2,
@@ -668,6 +926,316 @@ export function desempaquetarEntradasPortatil(contenidoCifrado, passphrase) {
   }
 }
 
+export async function exportarCarpetaPortatilStreaming({
+  carpetaOrigen,
+  nombreCarpeta,
+  rutasRelativas,
+  rutaDestinoCifrado,
+  passphrase,
+}) {
+  if (typeof nombreCarpeta !== 'string' || !/^respaldo-[A-Za-z0-9._-]+$/.test(nombreCarpeta) || nombreCarpeta.includes('..')) {
+    throw new Error('Nombre de carpeta inválido para exportación portátil.')
+  }
+
+  const entradas = []
+  const archivosFuente = []
+  let totalBytes = 0
+  for (const rel of rutasRelativas) {
+    if (!validarRutaRelativaSegura(rel)) {
+      throw new Error(`Ruta insegura rechazada durante exportación portátil: ${String(rel)}`)
+    }
+    const absoluta = path.join(carpetaOrigen, ...rel.split('/'))
+    const info = await stat(absoluta)
+    entradas.push({ ruta: rel, bytes: info.size })
+    archivosFuente.push({ rel, absoluta, bytes: info.size })
+    totalBytes += info.size
+  }
+
+  await mkdir(path.dirname(rutaDestinoCifrado), { recursive: true })
+  await verificarEspacioLibre(path.dirname(rutaDestinoCifrado), Math.ceil(totalBytes * 1.1) + 64 * 1024 * 1024)
+
+  const encabezado = {
+    formato: 'ruiz-backup-bundle-v1',
+    nombreCarpeta,
+    exportadoAt: new Date().toISOString(),
+    entradas,
+  }
+  const encabezadoBuf = Buffer.from(JSON.stringify(encabezado), 'utf8')
+  const lenBuf = Buffer.alloc(4)
+  lenBuf.writeUInt32BE(encabezadoBuf.length, 0)
+
+  const salt = randomBytes(16)
+  const iv = randomBytes(12)
+  const clave = scryptSync(passphrase, salt, 32, SCRYPT_OPCIONES)
+  const aad = Buffer.concat([MAGIC_PORTATIL, salt, iv])
+
+  const tmpDestino = `${rutaDestinoCifrado}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
+  registrarRutaTemporal(tmpDestino)
+  try {
+    const preambulo = Buffer.concat([aad, Buffer.alloc(16)])
+    const fhInit = await open(tmpDestino, 'w', 0o600)
+    try {
+      await fhInit.write(preambulo, 0, preambulo.length, 0)
+    } finally {
+      await fhInit.close()
+    }
+
+    async function* fuenteEmpaquetada() {
+      yield lenBuf
+      yield encabezadoBuf
+      for (const item of archivosFuente) {
+        let leidos = 0
+        if (item.bytes > 0) {
+          for await (const trozo of createReadStream(item.absoluta)) {
+            const buf = Buffer.isBuffer(trozo) ? trozo : Buffer.from(trozo)
+            leidos += buf.length
+            yield buf
+          }
+        }
+        if (leidos !== item.bytes) {
+          throw new Error(`El tamaño del archivo cambió durante la exportación en streaming: ${item.rel}`)
+        }
+      }
+    }
+
+    const gzip = createGzip({ level: 6 })
+    const cipher = createCipheriv('aes-256-gcm', clave, iv)
+    cipher.setAAD(aad)
+    const salida = createWriteStream(tmpDestino, { flags: 'r+', start: 52 })
+
+    await pipeline(Readable.from(fuenteEmpaquetada()), gzip, cipher, salida)
+
+    const authTag = cipher.getAuthTag()
+    const fhTag = await open(tmpDestino, 'r+')
+    try {
+      await fhTag.write(authTag, 0, authTag.length, 36)
+      await fhTag.sync()
+    } finally {
+      await fhTag.close()
+    }
+
+    await rename(tmpDestino, rutaDestinoCifrado)
+    desregistrarRutaTemporal(tmpDestino)
+    return { archivosIncluidos: entradas.length }
+  } catch (err) {
+    await rm(tmpDestino, { force: true }).catch(() => { })
+    desregistrarRutaTemporal(tmpDestino)
+    throw err
+  }
+}
+
+export async function desempaquetarArchivoPortatilStreaming({
+  rutaArchivoCifrado,
+  carpetaStaging,
+  passphrase,
+  maxBytesDescomprimido,
+}) {
+  const limiteEnv = Number(process.env.BACKUP_MAX_UNCOMPRESSED_BYTES)
+  const maxBytes =
+    typeof maxBytesDescomprimido === 'number' && Number.isFinite(maxBytesDescomprimido) && maxBytesDescomprimido > 0
+      ? maxBytesDescomprimido
+      : Number.isFinite(limiteEnv) && limiteEnv > 0
+        ? limiteEnv
+        : DEFAULT_MAX_BYTES_IMPORTACION_STREAM
+
+  const infoArchivo = await stat(rutaArchivoCifrado)
+  if (infoArchivo.size < 53) {
+    throw new Error('Archivo de respaldo portátil inválido: encabezado RUIZBK1 no reconocido.')
+  }
+
+  const headerBuf = Buffer.alloc(52)
+  const fhLectura = await open(rutaArchivoCifrado, 'r')
+  try {
+    const { bytesRead } = await fhLectura.read(headerBuf, 0, 52, 0)
+    if (bytesRead < 52 || !headerBuf.subarray(0, 8).equals(MAGIC_PORTATIL)) {
+      throw new Error('Archivo de respaldo portátil inválido: encabezado RUIZBK1 no reconocido.')
+    }
+  } finally {
+    await fhLectura.close()
+  }
+
+  const salt = headerBuf.subarray(8, 24)
+  const iv = headerBuf.subarray(24, 36)
+  const aad = headerBuf.subarray(0, 36)
+  const authTag = headerBuf.subarray(36, 52)
+  const clave = scryptSync(passphrase, salt, 32, SCRYPT_OPCIONES)
+
+  const prefijoStaging = `${path.resolve(carpetaStaging)}${path.sep}`
+  await mkdir(carpetaStaging, { recursive: true })
+
+  let fase = 'headerLen'
+  let pendiente = Buffer.alloc(0)
+  let headerLen = 0
+  let encabezado = null
+  let indiceEntrada = 0
+  let bytesRestantesEntrada = 0
+  let totalDescomprimido = 0
+  let fhActual = null
+  let errorDeCifrado = false
+  const archivosCreados = []
+
+  const cerrarActual = async () => {
+    if (fhActual) {
+      const ref = fhActual
+      fhActual = null
+      await ref.close()
+    }
+  }
+
+  const abrirSiguienteEntrada = async () => {
+    while (encabezado && indiceEntrada < encabezado.entradas.length) {
+      const entrada = encabezado.entradas[indiceEntrada]
+      const destino = path.resolve(carpetaStaging, ...entrada.ruta.split('/'))
+      if (!destino.startsWith(prefijoStaging)) {
+        throw new Error(`Intento de path traversal bloqueado al importar: ${entrada.ruta}`)
+      }
+      await mkdir(path.dirname(destino), { recursive: true })
+      fhActual = await open(destino, 'w', 0o600)
+      archivosCreados.push(destino)
+      bytesRestantesEntrada = entrada.bytes
+      if (bytesRestantesEntrada === 0) {
+        await cerrarActual()
+        indiceEntrada += 1
+        continue
+      }
+      return
+    }
+    fase = 'done'
+  }
+
+  const procesarTrozo = async (trozo) => {
+    totalDescomprimido += trozo.length
+    if (totalDescomprimido > maxBytes) {
+      throw new Error('El respaldo portátil excede el límite máximo descomprimido permitido.')
+    }
+    let cursor = 0
+    while (cursor < trozo.length) {
+      if (fase === 'headerLen') {
+        const falta = 4 - pendiente.length
+        const tomar = Math.min(falta, trozo.length - cursor)
+        pendiente = Buffer.concat([pendiente, trozo.subarray(cursor, cursor + tomar)])
+        cursor += tomar
+        if (pendiente.length === 4) {
+          headerLen = pendiente.readUInt32BE(0)
+          pendiente = Buffer.alloc(0)
+          if (headerLen === 0 || headerLen > MAX_BYTES_ENCABEZADO_PORTATIL) {
+            throw new Error('Encabezado interno del respaldo portátil inválido.')
+          }
+          fase = 'headerJson'
+        }
+        continue
+      }
+
+      if (fase === 'headerJson') {
+        const falta = headerLen - pendiente.length
+        const tomar = Math.min(falta, trozo.length - cursor)
+        pendiente = Buffer.concat([pendiente, trozo.subarray(cursor, cursor + tomar)])
+        cursor += tomar
+        if (pendiente.length === headerLen) {
+          const parsed = JSON.parse(pendiente.toString('utf8'))
+          pendiente = Buffer.alloc(0)
+          if (parsed?.formato !== 'ruiz-backup-bundle-v1' || !Array.isArray(parsed.entradas)) {
+            throw new Error('Formato de paquete portátil no soportado.')
+          }
+          if (
+            typeof parsed.nombreCarpeta !== 'string' ||
+            !/^respaldo-[A-Za-z0-9._-]+$/.test(parsed.nombreCarpeta) ||
+            parsed.nombreCarpeta.includes('..')
+          ) {
+            throw new Error('Nombre de carpeta inválido en paquete portátil.')
+          }
+          let sumaBytes = 0
+          for (const entrada of parsed.entradas) {
+            if (!validarRutaRelativaSegura(entrada?.ruta) || !Number.isInteger(entrada?.bytes) || entrada.bytes < 0) {
+              throw new Error(`Entrada inválida en paquete portátil: ${String(entrada?.ruta)}`)
+            }
+            sumaBytes += entrada.bytes
+          }
+          await verificarEspacioLibre(carpetaStaging, sumaBytes + 64 * 1024 * 1024)
+          encabezado = parsed
+          fase = 'entries'
+          await abrirSiguienteEntrada()
+        }
+        continue
+      }
+
+      if (fase === 'entries') {
+        const tomar = Math.min(bytesRestantesEntrada, trozo.length - cursor)
+        const slice = trozo.subarray(cursor, cursor + tomar)
+        await fhActual.write(slice, 0, slice.length)
+        cursor += tomar
+        bytesRestantesEntrada -= tomar
+        if (bytesRestantesEntrada === 0) {
+          await cerrarActual()
+          indiceEntrada += 1
+          await abrirSiguienteEntrada()
+        }
+        continue
+      }
+
+      throw new Error('Longitud inconsistente de archivos dentro del paquete portátil.')
+    }
+  }
+
+  const consumidor = new Writable({
+    write(chunk, _encoding, callback) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      procesarTrozo(buf).then(
+        () => callback(),
+        (err) => callback(err),
+      )
+    },
+    final(callback) {
+      cerrarActual()
+        .then(() => {
+          if (fase === 'headerLen' || fase === 'headerJson') {
+            callback(new Error('Contenido interno del respaldo portátil truncado.'))
+          } else if (fase !== 'done') {
+            callback(new Error('Longitud inconsistente de archivos dentro del paquete portátil.'))
+          } else {
+            callback()
+          }
+        })
+        .catch((err) => callback(err))
+    },
+  })
+
+  const origen = createReadStream(rutaArchivoCifrado, { start: 52 })
+  const decipher = createDecipheriv('aes-256-gcm', clave, iv)
+  decipher.setAAD(aad)
+  decipher.setAuthTag(authTag)
+  decipher.on('error', () => {
+    errorDeCifrado = true
+  })
+  const gunzip = createGunzip()
+
+  try {
+    await pipeline(origen, decipher, gunzip, consumidor)
+    return {
+      nombreCarpeta: encabezado.nombreCarpeta,
+      exportadoAt: encabezado.exportadoAt,
+      archivosExtraidos: encabezado.entradas.length,
+    }
+  } catch (err) {
+    await cerrarActual().catch(() => { })
+    for (const creado of archivosCreados) {
+      await rm(creado, { force: true }).catch(() => { })
+    }
+    const codigo = err && typeof err === 'object' && 'code' in err ? String(err.code) : ''
+    const msg = err instanceof Error ? err.message : String(err)
+    if (
+      errorDeCifrado ||
+      /Unsupported state or unable to authenticate data/i.test(msg) ||
+      codigo === 'Z_DATA_ERROR' ||
+      codigo === 'Z_BUF_ERROR' ||
+      codigo === 'Z_NEED_DICT'
+    ) {
+      throw new Error('No se pudo descifrar el respaldo portátil: frase de paso incorrecta o archivo alterado.', { cause: err })
+    }
+    throw err
+  }
+}
+
 async function exportarRespaldoCifrado({ dirEspecifico, rutaSalida, rutaClaveArchivo }) {
   const passphrase = await leerFrasePasoExportacion(rutaClaveArchivo)
   const verificado = await verificarRespaldo(dirEspecifico, { silencioso: true })
@@ -682,33 +1250,17 @@ async function exportarRespaldoCifrado({ dirEspecifico, rutaSalida, rutaClaveArc
     ...verificado.json.cuerpo.almacenamiento.archivos.map((item) => `storage/${item.ruta}`),
   ]
 
-  const entradasConDatos = []
-  for (const rel of rutasRelativas) {
-    if (!validarRutaRelativaSegura(rel)) {
-      throw new Error(`Ruta insegura rechazada durante exportación portátil: ${rel}`)
-    }
-    const absoluta = path.join(verificado.carpeta, ...rel.split('/'))
-    entradasConDatos.push({ ruta: rel, datos: await readFile(absoluta) })
-  }
-
-  const { cifrado, archivosIncluidos } = empaquetarEntradasPortatil({
-    nombreCarpeta,
-    entradasConDatos,
-    passphrase,
-  })
-
   const archivoCifrado = rutaSalida
     ? path.resolve(RAIZ, rutaSalida)
     : path.join(DIR_RESPALDOS, `${nombreCarpeta}.ruizbackup.enc`)
-  await mkdir(path.dirname(archivoCifrado), { recursive: true })
-  const tmpDestino = `${archivoCifrado}.tmp-${process.pid}`
-  try {
-    await writeFile(tmpDestino, cifrado, { mode: 0o600 })
-    await rename(tmpDestino, archivoCifrado)
-  } catch (err) {
-    await rm(tmpDestino, { force: true }).catch(() => { })
-    throw err
-  }
+
+  const { archivosIncluidos } = await exportarCarpetaPortatilStreaming({
+    carpetaOrigen: verificado.carpeta,
+    nombreCarpeta,
+    rutasRelativas,
+    rutaDestinoCifrado: archivoCifrado,
+    passphrase,
+  })
 
   const sha = await sha256Archivo(archivoCifrado)
   const archivoSha256 = `${archivoCifrado}.sha256`
@@ -724,7 +1276,7 @@ async function exportarRespaldoCifrado({ dirEspecifico, rutaSalida, rutaClaveArc
         bytes: sha.bytes,
         sha256: sha.sha256,
         archivosIncluidos,
-        algoritmo: 'AES-256-GCM + scrypt (N=32768, r=8, p=1)',
+        algoritmo: 'AES-256-GCM + scrypt (N=32768, r=8, p=1, streaming)',
         notaCustodia: 'Paquete cifrado listo para extraer a USB, NAS, SFTP o bucket externo. Conserva BACKUP_EXPORT_PASSPHRASE, LLAVES_CIFRADO y LLAVE_HMAC en un gestor separado.',
       },
       null,
@@ -754,27 +1306,23 @@ async function importarRespaldoCifrado({ rutaArchivo, rutaClaveArchivo, sobrescr
     }
   }
 
-  const contenido = await readFile(archivoResuelto)
-  const paquete = desempaquetarEntradasPortatil(contenido, passphrase)
-
   await mkdir(DIR_RESPALDOS, { recursive: true })
-  const carpetaDestino = path.join(DIR_RESPALDOS, paquete.nombreCarpeta)
-  if (existsSync(carpetaDestino) && !sobrescribir) {
-    throw new Error(`Ya existe la carpeta destino ${carpetaDestino}. Usa --sobrescribir para reemplazarla.`)
-  }
+  await limpiarTemporalesAntiguos(DIR_RESPALDOS)
 
   const carpetaStaging = path.join(DIR_RESPALDOS, `.import-${process.pid}-${randomBytes(4).toString('hex')}`)
-  const prefijoStaging = `${path.resolve(carpetaStaging)}${path.sep}`
+  registrarRutaTemporal(carpetaStaging)
   await mkdir(carpetaStaging, { recursive: true })
 
   try {
-    for (const entrada of paquete.entradas) {
-      const destino = path.resolve(carpetaStaging, ...entrada.ruta.split('/'))
-      if (!destino.startsWith(prefijoStaging)) {
-        throw new Error(`Intento de path traversal bloqueado al importar: ${entrada.ruta}`)
-      }
-      await mkdir(path.dirname(destino), { recursive: true })
-      await writeFile(destino, entrada.datos)
+    const paquete = await desempaquetarArchivoPortatilStreaming({
+      rutaArchivoCifrado: archivoResuelto,
+      carpetaStaging,
+      passphrase,
+    })
+
+    const carpetaDestino = path.join(DIR_RESPALDOS, paquete.nombreCarpeta)
+    if (existsSync(carpetaDestino) && !sobrescribir) {
+      throw new Error(`Ya existe la carpeta destino ${carpetaDestino}. Usa --sobrescribir para reemplazarla.`)
     }
 
     const verificado = await verificarRespaldo(carpetaStaging, { silencioso: true })
@@ -786,6 +1334,7 @@ async function importarRespaldoCifrado({ rutaArchivo, rutaClaveArchivo, sobrescr
       await rm(carpetaDestino, { recursive: true, force: true })
     }
     await rename(carpetaStaging, carpetaDestino)
+    desregistrarRutaTemporal(carpetaStaging)
 
     console.log(
       JSON.stringify(
@@ -797,7 +1346,7 @@ async function importarRespaldoCifrado({ rutaArchivo, rutaClaveArchivo, sobrescr
           baseDatosBytes: verificado.dumpActual.bytes,
           tablasCriticasVerificadas: verificado.tablasCriticasVerificadas,
           archivosStorageVerificados: verificado.json.cuerpo.almacenamiento.archivos.length,
-          siguientePaso: `pnpm backup:restore -- --dir ${path.relative(RAIZ, carpetaDestino)}`,
+          siguientePaso: `pnpm backup:restore -- --dir ${path.relative(RAIZ, carpetaDestino)} --confirmar-restauracion --confirmar-bd <nombre_bd>`,
         },
         null,
         2,
@@ -805,6 +1354,7 @@ async function importarRespaldoCifrado({ rutaArchivo, rutaClaveArchivo, sobrescr
     )
   } catch (err) {
     await rm(carpetaStaging, { recursive: true, force: true }).catch(() => { })
+    desregistrarRutaTemporal(carpetaStaging)
     throw err
   }
 }
@@ -825,7 +1375,12 @@ async function main() {
       '    --verificar                Verifica el respaldo recién creado antes de terminar',
       '    --retener-dias <N>         Purga carpetas respaldo-* mayores a N días (conserva mínimo 3)',
       '  --verificar-solo             Verifica firma HMAC, hashes SHA-256 y pg_restore --list',
-      '  --restaurar                  Restaura DB y .storage previa verificación completa',
+      '  --restaurar                  Restaura DB (vía BD temporal + respaldo previo automático) y .storage',
+      '    --confirmar-restauracion   Obligatoria: confirma la operación destructiva',
+      '    --confirmar-bd <nombre>    Obligatoria: debe coincidir exactamente con el nombre de la BD destino',
+      '    --confirmar-produccion     Obligatoria adicional cuando NODE_ENV=production',
+      '    --forzar-desconexion       Termina sesiones activas (por defecto exige detener admin, portal y cron)',
+      '    --en-sitio                 Restaura sobre la misma BD si el entorno no permite CREATE DATABASE',
       '  --exportar                   Empaqueta y cifra un respaldo verificado en .ruizbackup.enc (AES-256-GCM)',
       '    --dir <carpeta>            Carpeta respaldo-* específica (por defecto la más reciente)',
       '    --salida <archivo>         Ruta de salida del paquete cifrado (.ruizbackup.enc)',
@@ -857,8 +1412,16 @@ async function main() {
   const retenerRaw = leerValorArg(args, '--retener-dias')
   const retenerDias = retenerRaw !== undefined ? Number.parseInt(retenerRaw, 10) : null
 
+  const confirmarBdArg = leerValorArg(args, '--confirmar-bd')
+
   if (restaurar) {
-    await ejecutarRestauracion(dirArg)
+    await ejecutarRestauracion(dirArg, {
+      confirmarRestauracion: args.includes('--confirmar-restauracion'),
+      confirmarBd: confirmarBdArg,
+      confirmarProduccion: args.includes('--confirmar-produccion'),
+      forzarDesconexion: args.includes('--forzar-desconexion'),
+      enSitio: args.includes('--en-sitio'),
+    })
   } else if (soloVerificar) {
     await verificarRespaldo(dirArg)
   } else if (exportar) {
@@ -887,7 +1450,16 @@ const esEntradaCli =
   typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 if (esEntradaCli) {
+  const manejarSenal = (senal, codigo) => {
+    limpiarRutasTemporalesSync()
+    console.error(`[respaldo-sistema] Señal ${senal} recibida; temporales limpiados.`)
+    process.exit(codigo)
+  }
+  process.on('SIGTERM', () => manejarSenal('SIGTERM', 143))
+  process.on('SIGINT', () => manejarSenal('SIGINT', 130))
+
   main().catch((err) => {
+    limpiarRutasTemporalesSync()
     console.error(err instanceof Error ? err.message : err)
     process.exit(1)
   })

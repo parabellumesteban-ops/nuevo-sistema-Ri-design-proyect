@@ -15,6 +15,9 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 const CLAVE_ESTADO_RESPALDO = 'respaldo_diario'
+const CLAVE_ESTADO_EXPORT = 'respaldo_export_diario'
+const MAX_INTENTOS_RESPALDO_DIA_DEFAULT = 3
+const BACKOFF_BASE_RESPALDO_MS_DEFAULT = 15 * 60_000
 
 export const CRONS_PROGRAMADOS = [
   { nombre: 'vencer_apartados', ruta: '/api/cron/vencer-apartados', cadaMinutos: 15 },
@@ -76,14 +79,80 @@ export function debeEjecutarRespaldoDiario(ahora, ultimoMs = null, horaUtc = 9, 
   return diaPrevio !== diaActual
 }
 
-function leerHoraBackupUtc() {
-  const parsed = Number.parseInt(process.env.BACKUP_HORA_UTC ?? '9', 10)
+function leerHoraBackupUtc(env = process.env) {
+  const parsed = Number.parseInt(env.BACKUP_HORA_UTC ?? '9', 10)
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 23 ? parsed : 9
 }
 
-function leerRetencionDias() {
-  const parsed = Number.parseInt(process.env.BACKUP_RETENCION_DIAS ?? '14', 10)
+function leerRetencionDias(env = process.env) {
+  const parsed = Number.parseInt(env.BACKUP_RETENCION_DIAS ?? '14', 10)
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : 14
+}
+
+function leerMaxIntentosRespaldoDia(env = process.env) {
+  const parsed = Number.parseInt(env.BACKUP_MAX_INTENTOS_DIA ?? String(MAX_INTENTOS_RESPALDO_DIA_DEFAULT), 10)
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : MAX_INTENTOS_RESPALDO_DIA_DEFAULT
+}
+
+function claveDiaUtcNumerica(ahora) {
+  return ahora.getUTCFullYear() * 10_000 + (ahora.getUTCMonth() + 1) * 100 + ahora.getUTCDate()
+}
+
+/**
+ * F-22: evalúa si una tarea diaria (respaldo base o exportación cifrada) debe ejecutarse en `ahora`,
+ * aplicando backoff exponencial (15 min -> 30 min -> ...) y un límite máximo de intentos por día UTC
+ * para que un fallo nunca genere un bucle por minuto que llene el disco.
+ */
+export function evaluarTareaDiariaConBackoff(
+  ahora,
+  estadoMapa,
+  claveExito,
+  horaUtc,
+  minutoUtc = 0,
+  { maxIntentosDia = MAX_INTENTOS_RESPALDO_DIA_DEFAULT, backoffBaseMs = BACKOFF_BASE_RESPALDO_MS_DEFAULT } = {},
+) {
+  const minutoDelDiaUtc = ahora.getUTCHours() * 60 + ahora.getUTCMinutes()
+  const objetivoMin = horaUtc * 60 + minutoUtc
+  if (minutoDelDiaUtc < objetivoMin) {
+    return { ejecutar: false, motivo: 'antes_de_ventana' }
+  }
+  const ultimoExito = estadoMapa.get(claveExito) ?? null
+  if (!debeEjecutarRespaldoDiario(ahora, ultimoExito, horaUtc, minutoUtc)) {
+    return { ejecutar: false, motivo: 'ya_completado_hoy' }
+  }
+
+  const diaHoy = claveDiaUtcNumerica(ahora)
+  const diaFallo = estadoMapa.get(`${claveExito}_fallo_dia`) ?? 0
+  if (diaFallo === diaHoy) {
+    const intentos = estadoMapa.get(`${claveExito}_fallo_intentos`) ?? 0
+    if (intentos >= maxIntentosDia) {
+      return { ejecutar: false, motivo: 'max_intentos_alcanzado' }
+    }
+    if (intentos > 0) {
+      const ultimoFalloMs = estadoMapa.get(`${claveExito}_fallo_ultimo_ms`) ?? 0
+      const esperaMs = backoffBaseMs * 2 ** (intentos - 1)
+      if (ahora.getTime() - ultimoFalloMs < esperaMs) {
+        return { ejecutar: false, motivo: 'en_backoff' }
+      }
+    }
+  }
+  return { ejecutar: true, motivo: 'listo' }
+}
+
+export function registrarFalloTareaDiaria(ahora, estadoMapa, claveExito) {
+  const diaHoy = claveDiaUtcNumerica(ahora)
+  const diaPrevio = estadoMapa.get(`${claveExito}_fallo_dia`) ?? 0
+  const intentos = diaPrevio === diaHoy ? (estadoMapa.get(`${claveExito}_fallo_intentos`) ?? 0) + 1 : 1
+  estadoMapa.set(`${claveExito}_fallo_dia`, diaHoy)
+  estadoMapa.set(`${claveExito}_fallo_intentos`, intentos)
+  estadoMapa.set(`${claveExito}_fallo_ultimo_ms`, ahora.getTime())
+  return intentos
+}
+
+export function limpiarFallosTareaDiaria(estadoMapa, claveExito) {
+  estadoMapa.delete(`${claveExito}_fallo_dia`)
+  estadoMapa.delete(`${claveExito}_fallo_intentos`)
+  estadoMapa.delete(`${claveExito}_fallo_ultimo_ms`)
 }
 
 function cargarEstadoCron(rutaEstado) {
@@ -116,6 +185,7 @@ function cargarEstadoCron(rutaEstado) {
       const horaBackup = leerHoraBackupUtc()
       if (minutoActual >= horaBackup * 60 + 15) {
         mapa.set(CLAVE_ESTADO_RESPALDO, msAhora)
+        mapa.set(CLAVE_ESTADO_EXPORT, msAhora)
       }
     }
   }
@@ -139,6 +209,116 @@ let cicloEnEjecucion = false
  */
 export function esTiempoAgotado(error) {
   return typeof error === 'object' && error !== null && 'name' in error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+}
+
+/**
+ * F-22 + D9: ejecuta por separado el respaldo base diario y la exportación cifrada portátil
+ * (activa por defecto salvo BACKUP_AUTO_EXPORT=false), registrando el éxito de cada etapa de
+ * forma independiente y aplicando backoff exponencial con tope de intentos diarios ante fallos.
+ */
+export async function ejecutarRespaldoYExportacionCiclo({
+  ahora = new Date(),
+  ultimoEjecutado,
+  rutaEstado = null,
+  env = process.env,
+  ejecutarComando = execFileAsync,
+}) {
+  const resultado = { respaldoEjecutado: false, exportEjecutado: false }
+  if (env.BACKUP_AUTO_ENABLED !== 'true') {
+    return resultado
+  }
+
+  const horaBackup = leerHoraBackupUtc(env)
+  const retencionDias = leerRetencionDias(env)
+  const maxIntentosDia = leerMaxIntentosRespaldoDia(env)
+  const scriptRespaldo = path.resolve(process.cwd(), 'scripts', 'respaldo-sistema.mjs')
+
+  const evalBase = evaluarTareaDiariaConBackoff(ahora, ultimoEjecutado, CLAVE_ESTADO_RESPALDO, horaBackup, 0, {
+    maxIntentosDia,
+  })
+  if (evalBase.ejecutar) {
+    try {
+      await ejecutarComando(
+        process.execPath,
+        [scriptRespaldo, '--verificar', '--retener-dias', String(retencionDias)],
+        {
+          cwd: process.cwd(),
+          env,
+          timeout: 10 * 60_000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      )
+      ultimoEjecutado.set(CLAVE_ESTADO_RESPALDO, ahora.getTime())
+      limpiarFallosTareaDiaria(ultimoEjecutado, CLAVE_ESTADO_RESPALDO)
+      guardarEstadoCron(rutaEstado, ultimoEjecutado)
+      resultado.respaldoEjecutado = true
+      console.info(`[cron-runner] ${CLAVE_ESTADO_RESPALDO} OK (retención ${retencionDias} días)`)
+    } catch (e) {
+      const intentos = registrarFalloTareaDiaria(ahora, ultimoEjecutado, CLAVE_ESTADO_RESPALDO)
+      guardarEstadoCron(rutaEstado, ultimoEjecutado)
+      const msg = e instanceof Error ? e.message : String(e)
+      resultado.errorRespaldo = msg
+      console.error(`[cron-runner] Error ejecutando ${CLAVE_ESTADO_RESPALDO} (intento ${intentos}/${maxIntentosDia}):`, msg)
+      return resultado
+    }
+  }
+
+  // D9: exportación cifrada portátil activa por defecto en producción salvo BACKUP_AUTO_EXPORT=false.
+  const exportActivo = (env.BACKUP_AUTO_EXPORT ?? 'true').trim().toLowerCase() !== 'false'
+  const respaldoBaseCompletadoHoy = !debeEjecutarRespaldoDiario(
+    ahora,
+    ultimoEjecutado.get(CLAVE_ESTADO_RESPALDO) ?? null,
+    horaBackup,
+    0,
+  )
+
+  if (exportActivo && respaldoBaseCompletadoHoy) {
+    const evalExport = evaluarTareaDiariaConBackoff(ahora, ultimoEjecutado, CLAVE_ESTADO_EXPORT, horaBackup, 0, {
+      maxIntentosDia,
+    })
+    if (evalExport.ejecutar) {
+      try {
+        const claveArchivo = (env.BACKUP_EXPORT_PASSPHRASE_FILE ?? '').trim()
+        const tieneClaveExport =
+          claveArchivo.length > 0 || (env.BACKUP_EXPORT_PASSPHRASE ?? '').trim().length >= 16
+        if (!tieneClaveExport) {
+          throw new Error(
+            'BACKUP_AUTO_EXPORT activo (política D9) pero falta BACKUP_EXPORT_PASSPHRASE (>= 16 caracteres) o BACKUP_EXPORT_PASSPHRASE_FILE.',
+          )
+        }
+        const argsExport = [scriptRespaldo, '--exportar', ...(claveArchivo ? ['--clave-archivo', claveArchivo] : [])]
+        await ejecutarComando(process.execPath, argsExport, {
+          cwd: process.cwd(),
+          env,
+          timeout: 10 * 60_000,
+          maxBuffer: 16 * 1024 * 1024,
+        })
+        await ejecutarComando(
+          process.execPath,
+          [scriptRespaldo, '--aplicar-retencion', '--retener-dias', String(retencionDias), '--retener-exportados'],
+          {
+            cwd: process.cwd(),
+            env,
+            timeout: 2 * 60_000,
+            maxBuffer: 4 * 1024 * 1024,
+          },
+        )
+        ultimoEjecutado.set(CLAVE_ESTADO_EXPORT, ahora.getTime())
+        limpiarFallosTareaDiaria(ultimoEjecutado, CLAVE_ESTADO_EXPORT)
+        guardarEstadoCron(rutaEstado, ultimoEjecutado)
+        resultado.exportEjecutado = true
+        console.info(`[cron-runner] ${CLAVE_ESTADO_EXPORT} exportación cifrada portátil OK`)
+      } catch (e) {
+        const intentos = registrarFalloTareaDiaria(ahora, ultimoEjecutado, CLAVE_ESTADO_EXPORT)
+        guardarEstadoCron(rutaEstado, ultimoEjecutado)
+        const msg = e instanceof Error ? e.message : String(e)
+        resultado.errorExport = msg
+        console.error(`[cron-runner] Error ejecutando ${CLAVE_ESTADO_EXPORT} (intento ${intentos}/${maxIntentosDia}):`, msg)
+      }
+    }
+  }
+
+  return resultado
 }
 
 async function ejecutarCiclo(baseUrl, cronSecret, ultimoEjecutado, rutaEstado = null) {
@@ -178,56 +358,12 @@ async function ejecutarCiclo(baseUrl, cronSecret, ultimoEjecutado, rutaEstado = 
       }
     }
 
-    if (process.env.BACKUP_AUTO_ENABLED === 'true') {
-      const horaBackup = leerHoraBackupUtc()
-      const ultimoBackup = ultimoEjecutado.get(CLAVE_ESTADO_RESPALDO) ?? null
-      if (debeEjecutarRespaldoDiario(new Date(), ultimoBackup, horaBackup, 0)) {
-        const retencionDias = leerRetencionDias()
-        const scriptRespaldo = path.resolve(process.cwd(), 'scripts', 'respaldo-sistema.mjs')
-        try {
-          await execFileAsync(
-            process.execPath,
-            [scriptRespaldo, '--verificar', '--retener-dias', String(retencionDias)],
-            {
-              cwd: process.cwd(),
-              env: process.env,
-              timeout: 10 * 60_000,
-              maxBuffer: 16 * 1024 * 1024,
-            },
-          )
-
-          const claveArchivo = (process.env.BACKUP_EXPORT_PASSPHRASE_FILE ?? '').trim()
-          const tieneClaveExport =
-            claveArchivo.length > 0 || (process.env.BACKUP_EXPORT_PASSPHRASE ?? '').trim().length >= 16
-          if (process.env.BACKUP_AUTO_EXPORT === 'true' && tieneClaveExport) {
-            const argsExport = [scriptRespaldo, '--exportar', ...(claveArchivo ? ['--clave-archivo', claveArchivo] : [])]
-            await execFileAsync(process.execPath, argsExport, {
-              cwd: process.cwd(),
-              env: process.env,
-              timeout: 10 * 60_000,
-              maxBuffer: 16 * 1024 * 1024,
-            })
-            await execFileAsync(
-              process.execPath,
-              [scriptRespaldo, '--aplicar-retencion', '--retener-dias', String(retencionDias), '--retener-exportados'],
-              {
-                cwd: process.cwd(),
-                env: process.env,
-                timeout: 2 * 60_000,
-                maxBuffer: 4 * 1024 * 1024,
-              },
-            )
-            console.info(`[cron-runner] ${CLAVE_ESTADO_RESPALDO} exportación cifrada portátil OK`)
-          }
-
-          ultimoEjecutado.set(CLAVE_ESTADO_RESPALDO, Date.now())
-          guardarEstadoCron(rutaEstado, ultimoEjecutado)
-          console.info(`[cron-runner] ${CLAVE_ESTADO_RESPALDO} OK (retención ${retencionDias} días)`)
-        } catch (e) {
-          console.error(`[cron-runner] Error ejecutando ${CLAVE_ESTADO_RESPALDO}:`, e instanceof Error ? e.message : e)
-        }
-      }
-    }
+    await ejecutarRespaldoYExportacionCiclo({
+      ahora: new Date(),
+      ultimoEjecutado,
+      rutaEstado,
+      env: process.env,
+    })
   } finally {
     cicloEnEjecucion = false
   }

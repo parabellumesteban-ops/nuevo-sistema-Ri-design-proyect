@@ -13,7 +13,7 @@ Documentación operativa autocontenida dentro del repositorio para desplegar, en
 | **Local (Dev / QA)** | Docker Compose (`postgres:17`, puerto `127.0.0.1:5433`) | `apps/admin` (`:3000`) y `apps/portal` (`:3001`) | Simulador local `@ruiz/quentli/mock` (`:8787`) | Local (`.storage`) |
 | **CI (GitHub Actions)** | Servicio `postgres:17` (`ruiz_ci`, `ruiz_e2e`) | Compilación producción (`next build` + `next start`) | Simulador local (`:8787`) | Local (`.storage`) |
 | **Staging** | PostgreSQL administrado independiente | `https://staging-admin.<dominio>` y `https://staging-portal.<dominio>` | Entorno Sandbox / Demo Quentli | Bucket S3/R2 de staging |
-| **Producción (Opción A autoalojada)** | PostgreSQL 17 en Docker / host con respaldos lógicos + PITR | `https://admin.<dominio>` y `https://portal.<dominio>` vía Caddy (`deploy/Caddyfile`, `80/443`) | Credenciales reales de producción | Almacenamiento local persistente (`${STORAGE_HOST_DIR:-./.storage}`) con respaldos en `${BACKUP_HOST_DIR:-./.backups}` (o S3/R2 / MinIO opcional) |
+| **Producción (Opción A autoalojada)** | PostgreSQL 17 en Docker / host con respaldo lógico diario firmado + exportación cifrada externa obligatoria (`RPO <= 24 h` aceptado en D9; sin PITR local) | `https://admin.<dominio>` y `https://portal.<dominio>` vía Caddy (`deploy/Caddyfile`, `80/443`) | Credenciales reales de producción | Almacenamiento local persistente (`${STORAGE_HOST_DIR:-./.storage}`) con respaldos en `${BACKUP_HOST_DIR:-./.backups}` (o S3/R2 / MinIO opcional) |
 
 ### Reglas críticas de entorno (`packages/config/src/env.ts`)
 
@@ -145,7 +145,7 @@ El script `scripts/hardening-roles-db.sql` implementa la separación entre el ro
 - **Host Linux (Ubuntu 24.04 / Debian 12):** ejecuta primero en modo inspección `sudo bash deploy/endurecer-servidor-linux.sh --dry-run` y luego `--aplicar --app-dir /opt/ruiz-v2 --usuario-ssh <tu_usuario>` (configura SSH solo llaves Ed25519, UFW `80/443/ssh`, `fail2ban`, `chrony` NTP UTC, `unattended-upgrades`, `chmod 600 .env` y `chown 1000:1000` en `.storage`/`.backups`).
 - **Verificador pre-salida (`pnpm prod:check`):** valida `.env` (sin imprimir secretos), `.gitignore`, `deploy/Caddyfile`, `docker-compose.prod.yml`, permisos POSIX `0600` y firma HMAC del último respaldo. En el servidor productivo usa `pnpm prod:check -- --estricto` antes de abrir tráfico.
 - **Calibración anti-filtración sin recompilar:** si Finanzas necesita ajustar los topes por defecto (`15/min`, `60/h` PII; `10/15m`, `25/h` CSV) en cierres de mes, define `ANTIFILTRACION_PII_POR_MIN`, `ANTIFILTRACION_PII_POR_HORA`, `ANTIFILTRACION_EXPORT_POR_15M` o `ANTIFILTRACION_EXPORT_POR_HORA` en `.env` (validados y acotados por Zod en `env.ts`).
-- **Extracción externa 100 % propia en modo *pull*:** instala `deploy/sincronizar-respaldos-externos.sh` en el NAS o segundo servidor de oficina para descargar cada madrugada los paquetes `.ruizbackup.enc` (habilitando `BACKUP_AUTO_EXPORT=true` en `cron`) sin `--delete` y con verificación automática `sha256sum -c`.
+- **Extracción externa 100 % propia en modo *pull* (obligatoria según D9):** instala `deploy/sincronizar-respaldos-externos.sh` en el NAS o segundo servidor de oficina para descargar cada madrugada los paquetes `.ruizbackup.enc` (`BACKUP_AUTO_EXPORT=true` está activo por defecto en `cron`) sin `--delete` y con verificación automática `sha256sum -c`.
 
 ---
 
@@ -165,9 +165,11 @@ El script `scripts/hardening-roles-db.sql` implementa la separación entre el ro
 
 ---
 
-## 6. Respaldos `3-2-1-1-0`, PITR y recuperación ante desastres (DR)
+## 6. Respaldos `3-2-1-1-0`, RPO de 24 h (D9) y recuperación ante desastres (DR)
 
-El sistema implementa respaldos lógicos firmados mediante `scripts/respaldo-sistema.mjs` y verificación forense en vivo mediante `auditarIntegridadSistema` (`packages/operaciones/src/infra/respaldo.ts`).
+El sistema implementa respaldos lógicos firmados y exportación/importación cifrada en *streaming* mediante `scripts/respaldo-sistema.mjs` y verificación forense en vivo mediante `auditarIntegridadSistema` (`packages/operaciones/src/infra/respaldo.ts`).
+
+> **Política de recuperación (decisión D9 — 29 nov 2026):** el despliegue autoalojado en Docker **no incluye archivado continuo WAL / PITR**. Dirección acepta un **RPO máximo de 24 horas** (pérdida máxima de 1 día ante falla catastrófica total del servidor) a cambio de mantener **obligatoria** la exportación diaria cifrada fuera del servidor (`BACKUP_AUTO_EXPORT=true` por defecto, exigido por `pnpm prod:check -- --estricto`, y extracción diaria en modo *pull*).
 
 ### Flujo estándar de respaldo, retención y exportación cifrada portátil
 
@@ -175,12 +177,12 @@ El sistema implementa respaldos lógicos firmados mediante `scripts/respaldo-sis
 pnpm backup:run                                             # Genera .backups/respaldo-<timestamp>/{base-datos.dump, storage/, manifiesto-integridad.json}
 pnpm backup:run -- --verificar --retener-dias 14            # Crea, verifica firma/hashes/dump y depura respaldos > 14 días (conservando mínimo 3)
 pnpm backup:verify                                          # Valida firma HMAC-SHA256 del manifiesto, hashes SHA-256 de archivos y TABLE DATA en pg_restore --list
-pnpm backup:export                                          # Empaqueta y cifra el último respaldo verificado en .ruizbackup.enc (AES-256-GCM + scrypt) + .sha256
-pnpm backup:import -- --archivo .backups/<archivo>.enc      # Verifica .sha256, descifra, valida HMAC/hashes/pg_restore y prepara carpeta en .backups/
-pnpm backup:restore                                         # Limpia esquemas y restaura con DATABASE_URL_MIGRACIONES || DATABASE_URL y copia verificada de .storage
+pnpm backup:export                                          # Empaqueta y cifra en streaming el último respaldo verificado en .ruizbackup.enc (AES-256-GCM + scrypt) + .sha256
+pnpm backup:import -- --archivo .backups/<archivo>.enc      # Verifica .sha256, descifra en streaming, valida HMAC/hashes/pg_restore y prepara carpeta en .backups/
+pnpm backup:restore -- --confirmar-restauracion --confirmar-bd ruiz  # Toma respaldo previo en .backups/pre-restore/, restaura en BD temporal e intercambia atómicamente (en producción requiere también --confirmar-produccion)
 ```
 
-1. **Respaldo diario automático en `docker-compose.prod.yml`:** el servicio `cron` (`deploy/cron-runner.mjs`) monta `.storage` en solo lectura y `.backups` en lectura/escritura y ejecuta diariamente a `BACKUP_HORA_UTC` (por defecto `9` UTC ≈ 03:00 CDMX) un respaldo completo con `--verificar --retener-dias ${BACKUP_RETENCION_DIAS:-14}` (con mínimo de 3 copias recientes protegidas).
+1. **Respaldo diario automático y exportación obligatoria en `docker-compose.prod.yml`:** el servicio `cron` (`deploy/cron-runner.mjs`) monta `.storage` en solo lectura y `.backups` en lectura/escritura, ejecuta diariamente a `BACKUP_HORA_UTC` (por defecto `9` UTC ≈ 03:00 CDMX) un respaldo completo con `--verificar --retener-dias ${BACKUP_RETENCION_DIAS:-14}` y genera el paquete `.ruizbackup.enc` en *streaming* (`BACKUP_AUTO_EXPORT=true` por defecto). El éxito del respaldo base y el de la exportación se registran por separado y cada etapa aplica *backoff* exponencial (15 min / 30 min) con un tope de 3 intentos por día UTC para evitar bucles que llenen el disco.
 2. **Custodia separada de llaves (regla obligatoria):** `manifiesto-integridad.json` documenta explícitamente que el respaldo **nunca** incluye `.env`, `LLAVES_CIFRADO`, `LLAVE_HMAC`, `BETTER_AUTH_SECRET` ni `BACKUP_EXPORT_PASSPHRASE`. Respalda dichas llaves en un gestor de secretos cifrado aparte (p. ej. 1Password/Bitwarden/KeePassXC); sin `LLAVES_CIFRADO`, CURP, RFC y clave de elector son irrecuperables.
 3. **Extracción portátil fuera del servidor (sin vendor lock-in — regla `3-2-1-1-0`):**
    - Usa `pnpm backup:export` (con `BACKUP_EXPORT_PASSPHRASE` >= 16 caracteres o `--clave-archivo <ruta>`) para generar un único paquete autocontenido `.ruizbackup.enc` cifrado con AES-256-GCM + `scrypt` y su archivo `.sha256`.
@@ -196,10 +198,10 @@ pnpm backup:restore                                         # Limpia esquemas y 
      pnpm setup:env
      # Restaurar variables productivas en .env (incluidas LLAVES_CIFRADO, LLAVE_HMAC y BACKUP_EXPORT_PASSPHRASE)
      pnpm backup:import -- --archivo /ruta/al/respaldo-<fecha>.ruizbackup.enc
-     pnpm backup:restore -- --dir .backups/respaldo-<fecha>
+     pnpm backup:restore -- --dir .backups/respaldo-<fecha> --confirmar-restauracion --confirmar-bd ruiz
      ```
    - Iniciar la app en entorno de prueba y ejecutar en `/integridad` (o vía `auditarIntegridadSistema`) los 6 frentes de verificación:
-     1. **19 triggers** inmutables y candados contables (`TRIGGERS_INMUTABLES_REQUERIDOS`) más triggers `*_auditar` activos (`tgenabled = 'O'`) en `pg_trigger`.
+     1. **23 triggers** inmutables y candados contables (`TRIGGERS_INMUTABLES_REQUERIDOS`) más triggers `*_auditar` activos (`tgenabled = 'O'`) en `pg_trigger`.
      2. Cuadratura `pagos.monto_centavos == SUM(aplicaciones_pago.monto_centavos)`.
      3. Cuadratura `ventas` (precios netos y cero sobrepago de capital en cuotas, considerando recargos/cargos en convenios).
      4. Coherencia inventario (`lotes` ↔ `ventas` vigentes).

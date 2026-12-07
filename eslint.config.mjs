@@ -15,7 +15,7 @@ const sintaxisProhibida = [
 ]
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/.next/**', '**/.turbo/**', '**/dist/**', '**/next-env.d.ts', '**/migraciones/**', '**/playwright-report/**', '**/test-results/**', '**/.backups/**', '**/.storage/**'] },
+  { ignores: ['**/node_modules/**', '**/.next/**', '**/.turbo/**', '**/dist/**', '**/next-env.d.ts', '**/migraciones/**', '**/playwright-report/**', '**/test-results/**', '**/e2e/.estado/**', '**/.backups/**', '**/.storage/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

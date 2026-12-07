@@ -177,13 +177,26 @@ export function evaluarEntornoProduccion(envMap, { estricto = false } = {}) {
     agregar('AVISO', 'db_rol_minimo', 'DATABASE_URL no usa el rol ruiz_app todavía; en producción define APP_DB_PASSWORD y DATABASE_URL_MIGRACIONES para activar mínimo privilegio.')
   }
 
-  // Exportación portátil cifrada
+  // Exportación portátil cifrada (obligatoria en producción según decisión D9: sin PITR, RPO <= 24 h)
+  const autoExport = (envMap.BACKUP_AUTO_EXPORT ?? 'true').trim().toLowerCase()
+  if (autoExport === 'false') {
+    agregar(
+      nivelProd,
+      'backup_export_desactivado',
+      'BACKUP_AUTO_EXPORT=false desactiva la exportación cifrada diaria; por política D9 (sin PITR, RPO <= 24 h) debe mantenerse activa en producción.',
+    )
+  }
+
   const passExport = (envMap.BACKUP_EXPORT_PASSPHRASE ?? '').trim()
   const passExportFile = (envMap.BACKUP_EXPORT_PASSPHRASE_FILE ?? '').trim()
   if (passExport.length >= 16 || passExportFile.length > 0) {
     agregar('OK', 'backup_export_passphrase', 'Frase de paso para respaldos portátiles cifrados (.ruizbackup.enc) configurada.')
   } else {
-    agregar('AVISO', 'backup_export_passphrase', 'BACKUP_EXPORT_PASSPHRASE no definida; configúrala (>= 16 chars) para exportar paquetes .ruizbackup.enc fuera del servidor.')
+    agregar(
+      nivelProd,
+      'backup_export_passphrase',
+      'BACKUP_EXPORT_PASSPHRASE no definida; en producción es obligatoria (>= 16 chars o BACKUP_EXPORT_PASSPHRASE_FILE) para exportar paquetes .ruizbackup.enc fuera del servidor (D9).',
+    )
   }
 
   return hallazgos

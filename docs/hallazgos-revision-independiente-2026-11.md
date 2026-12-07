@@ -285,8 +285,8 @@ Cuando la segunda revisión cambió la severidad, se indican las dos, por ejempl
 ### 3.6 Infraestructura y respaldos
 
 #### F-22 · Si la exportación del respaldo falla, el planificador genera un respaldo completo por minuto hasta llenar el disco
-- **Severidad:** Crítica (cuando está activa la exportación automática, que es lo que recomienda F-23) · **Estado actual:** ABIERTO
-- **Dónde:**
+- **Severidad:** Crítica (cuando está activa la exportación automática, que es lo que recomienda F-23) · **Estado actual:** CORREGIDO (7 dic 2026, P8-A; ver la bitácora del plan). (a) `scripts/respaldo-sistema.mjs` exporta e importa `.ruizbackup.enc` en *streaming* (`exportarCarpetaPortatilStreaming` / `desempaquetarArchivoPortatilStreaming`) sin cargar archivos completos en memoria, verifica espacio libre con `statfs`, escribe en temporales `.respaldo-tmp-*` con renombrado atómico y limpia temporales ante `SIGTERM`/`SIGINT`. (b) `deploy/cron-runner.mjs` (`ejecutarRespaldoYExportacionCiclo` y `evaluarTareaDiariaConBackoff`) registra por separado el éxito de `respaldo_diario` y `respaldo_export_diario` y aplica *backoff* exponencial (15 min / 30 min) con tope de 3 intentos por día UTC. Pruebas: `packages/operaciones/test/respaldos-seguros-p8.test.ts`.
+- **Dónde (antes de la corrección):**
   - `deploy/cron-runner.mjs:162-210`: con `BACKUP_AUTO_ENABLED=true` hace el respaldo completo (`--verificar`). Si `BACKUP_AUTO_EXPORT=true`, después exporta y aplica la retención, y solo al final guarda la marca de éxito (`:204-205`). Si cualquiera de esos pasos falla, el `catch` (`:207-208`) solo escribe `console.error`. Sin marca, el respaldo diario vuelve a lanzarse en el siguiente ciclo del planificador, que revisa cada minuto, y cada intento deja otra carpeta de respaldo completa.
   - La exportación lee cada archivo completo en memoria (`readFile`, `scripts/respaldo-sistema.mjs:691`), lo comprime con `gzipSync` (`:621`) y cifra con `Buffer.concat` (`:486-488`). El contenedor `cron` tiene `mem_limit: 384m` (`docker-compose.prod.yml:177`), así que con un `.storage` de cierto tamaño la exportación muere por falta de memoria todos los días.
 - **Cómo se corrige:**
@@ -296,8 +296,8 @@ Cuando la segunda revisión cambió la severidad, se indican las dos, por ejempl
   4. Limpiar las carpetas parciales con SIGTERM y revisar el espacio libre antes de empezar.
 
 #### F-23 · No hay recuperación a un punto en el tiempo (PITR) aunque la documentación dice que sí
-- **Severidad:** Alta · **Estado actual:** ABIERTO
-- **Dónde:**
+- **Severidad:** Alta · **Estado actual:** CORREGIDO (7 dic 2026, P8-A; decisión D9; ver la bitácora del plan). Por D9 no se implementa PITR local: se acepta un RPO máximo de 24 h con exportación cifrada diaria obligatoria (`BACKUP_AUTO_EXPORT=true` por defecto en `docker-compose.prod.yml`, `deploy/cron-runner.mjs` y `.env.example`; `scripts/setup-entorno.mjs` genera `BACKUP_EXPORT_PASSPHRASE`; `scripts/verificar-pre-salida.mjs --estricto` marca `FALLO` si la exportación está desactivada o sin frase de paso). Se corrigieron las afirmaciones de PITR en `docs/infraestructura-y-operacion.md`, `docs/auditoria-estado-actual.md`, `docs/arquitectura-y-avances.md` y `docs/guia-despliegue-autonomo-y-escalabilidad.md`, y se agregó la casilla de aceptación formal de D9 (más riesgos aceptados D4/D5) en `docs/checklist-aprobacion-direccion.md`. Pruebas: `packages/operaciones/test/respaldos-seguros-p8.test.ts`.
+- **Dónde (antes de la corrección):**
   - El servicio `db` (`docker-compose.prod.yml:27-51`) no tiene `archive_mode`, `archive_command` ni `wal_level`, y no hay pgBackRest ni WAL-G en el repo.
   - El único respaldo es un `pg_dump` diario (`BACKUP_HORA_UTC=9`) en el mismo host, y la exportación externa viene desactivada (`BACKUP_AUTO_EXPORT=false`).
   - Aun así, `docs/infraestructura-y-operacion.md:16` dice "respaldos lógicos + PITR". La decisión original (`docs/proyecto-nuevo/00-decisiones-stack.md`) pedía Postgres administrado con PITR.
@@ -305,8 +305,8 @@ Cuando la segunda revisión cambió la severidad, se indican las dos, por ejempl
 - **Cómo se corrige:** volver a Postgres administrado con PITR, o configurar pgBackRest o WAL-G con archivado continuo fuera del host (retención ≥ 14 días). Activar la copia externa por defecto. Acordar por escrito con dirección el RPO y el RTO. Corregir la documentación.
 
 #### F-24 · `pnpm backup:restore` borra la base sin confirmación y en un paso separado del `pg_restore`
-- **Severidad:** Alta → Media (verificada) · **Estado actual:** ABIERTO
-- **Dónde:** `scripts/respaldo-sistema.mjs:362` ejecuta `DROP SCHEMA IF EXISTS public CASCADE; …` en una llamada aparte, que se confirma sola, y solo después corre `pg_restore --single-transaction`. No pide confirmación, no revisa si es producción y no toma un respaldo previo.
+- **Severidad:** Alta → Media (verificada) · **Estado actual:** CORREGIDO (7 dic 2026, P8-A; ver la bitácora del plan). `scripts/respaldo-sistema.mjs` (`validarConfirmacionRestauracion` y `ejecutarRestauracion`) exige `--confirmar-restauracion --confirmar-bd <nombre_bd>` (y `--confirmar-produccion` en `NODE_ENV=production`), rechaza si existen conexiones activas en la BD salvo `--forzar-desconexion`, genera un respaldo de seguridad automático previo en `.backups/pre-restore/` antes de tocar la base y restaura sobre una BD temporal con intercambio atómico (`ALTER DATABASE ... RENAME TO`, dejando intacta la base original si `pg_restore` falla). Pruebas: `packages/operaciones/test/respaldos-seguros-p8.test.ts`.
+- **Dónde (antes de la corrección):** `scripts/respaldo-sistema.mjs:362` ejecuta `DROP SCHEMA IF EXISTS public CASCADE; …` en una llamada aparte, que se confirma sola, y solo después corre `pg_restore --single-transaction`. No pide confirmación, no revisa si es producción y no toma un respaldo previo.
 - **Cómo se corrige:**
   1. Exigir `--confirmar-restauracion` y teclear el nombre de la base.
   2. Negarse en producción sin una bandera adicional.
@@ -315,8 +315,8 @@ Cuando la segunda revisión cambió la severidad, se indican las dos, por ejempl
   5. Detener admin, portal y cron antes de empezar.
 
 #### F-25 · La restauración nunca se prueba de punta a punta y la importación rechaza paquetes de más de 512 MB
-- **Severidad:** Alta → Media (verificada) · **Estado actual:** ABIERTO
-- **Dónde:** `MAX_BYTES_DESCOMPRIMIDO = 512 MiB` con `gunzipSync` (`scripts/respaldo-sistema.mjs:33,630`), mientras que la exportación no tiene tope. La "verificación" solo compara hashes y revisa `pg_restore --list`.
+- **Severidad:** Alta → Media (verificada) · **Estado actual:** CORREGIDO (7 dic 2026, P8-A; ver la bitácora del plan). `exportarRespaldoCifrado` e `importarRespaldoCifrado` operan en *streaming* sin límite de 512 MiB en memoria (`BACKUP_MAX_UNCOMPRESSED_BYTES`, por defecto 64 GiB) conservando compatibilidad con `RUIZBK1\0`. La prueba de integración `packages/operaciones/test/respaldos-seguros-p8.test.ts` (que corre en `pnpm test` local y en CI) ejecuta de punta a punta `respaldar → exportar → importar → restaurar → auditarIntegridadSistema` sobre una base temporal real en PostgreSQL 17.
+- **Dónde (antes de la corrección):** `MAX_BYTES_DESCOMPRIMIDO = 512 MiB` con `gunzipSync` (`scripts/respaldo-sistema.mjs:33,630`), mientras que la exportación no tiene tope. La "verificación" solo compara hashes y revisa `pg_restore --list`.
 - **Cómo se corrige:** importar y exportar en streaming; agregar al CI una prueba de respaldar → exportar → importar → restaurar → `auditarIntegridadSistema`; programar un simulacro mensual que mida el tiempo de recuperación.
 
 #### F-26 · Ninguna falla avisa a nadie

@@ -58,7 +58,8 @@ Marca **Mantener** o indica el cambio deseado para cada grupo de permisos:
 | **Fórmula de precio de lista** | `superficie × precio_m2` en centavos enteros | [ ] Confirmado |
 | **Regla de devolución por cancelación** | Si lo abonado supera 20 % del precio pactado en venta formalizada, programa devolución del excedente en parcialidades | [ ] Confirmado &nbsp; [ ] Requiere ajuste: ______ |
 | **Redondeo de mensualidades** | Ajuste de centavos residuales en la última mensualidad para cuadrar al centavo | [ ] Confirmado |
-| **Secciones informativas del Portal** (`/noticias` y etapas consolidadas) | Contenido estático en código (se actualiza por release) | [ ] Suficiente para lanzamiento &nbsp; [ ] Requerirá módulo editable en fase posterior |
+| **Secciones informativas del Portal** (`/noticias` y etapas consolidadas) | Editables desde `/configuracion` y ficha de desarrollos (migración `0015`) | [ ] Confirmado |
+| **Riesgos operativos aceptados (29 nov 2026 — D4 y D5)** | **D4:** sin tope automático de apartados sin pago por cliente/vendedor. **D5:** descuentos autorizados únicamente por `admin` sin tope porcentual, con motivo obligatorio en bitácora | [ ] Ratificado por Dirección |
 
 ---
 
@@ -71,6 +72,7 @@ Para garantizar propiedad total de datos y evitar dependencia de terceros, confi
 - [ ] **Correo corporativo (`SMTP_HOST`):** confirmar si se conectará el servidor SMTP propio de la empresa (recomendado para cero terceros).
 - [ ] **Cuenta productiva de Quentli:** alta de `QUENTLI_API_URL`, `QUENTLI_API_KEY` y `QUENTLI_WEBHOOK_SECRET` de producción bajo titularidad de la empresa.
 - [ ] **Protocolo "Doble Sobre" de llaves criptográficas:** designar a los 2 custodios directivos que guardarán en bóveda cifrada + medio físico fuera del servidor las llaves `LLAVES_CIFRADO`, `LLAVE_HMAC`, `BETTER_AUTH_SECRET` y `BACKUP_EXPORT_PASSPHRASE` *(sin `LLAVES_CIFRADO`, CURP/RFC/clave de elector no pueden descifrarse si se pierde el servidor)*.
+- [ ] **Aceptación de RPO máximo de 24 horas sin PITR (decisión D9 — 29 nov 2026):** Dirección acepta expresamente que el despliegue autoalojado en Docker no cuenta con recuperación a un punto en el tiempo (PITR/WAL continuo), lo que implica una pérdida máxima de hasta **24 horas** de operación en caso de catástrofe total del servidor principal, mitigada mediante exportación diaria cifrada obligatoria (`BACKUP_AUTO_EXPORT=true` en `.ruizbackup.enc`) y extracción diaria en modo *pull* hacia el equipo/NAS de oficina.
 
 ---
 
