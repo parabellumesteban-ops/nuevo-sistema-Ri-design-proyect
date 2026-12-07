@@ -40,9 +40,40 @@ Sistema integral de gestión inmobiliaria, venta de lotes a plazos, cobranza en 
 
 ## Requisitos
 
-Node 24, pnpm 11, Docker (con Docker Compose). No requiere `openssl` ni herramientas externas para generar llaves: `pnpm setup` usa `node:crypto`.
+Node 24, pnpm 11, Docker (con Docker Compose). No requiere `openssl` ni herramientas externas para generar llaves: `pnpm setup` usa `node:crypto`. En Windows, `iniciar.cmd` instala lo que falte.
 
-## Arrancar en computadora nueva (desarrollo / QA)
+## Inicio rápido en Windows
+
+Doble clic en **`iniciar.cmd`** (raíz del proyecto), o desde una terminal en esta carpeta:
+
+```powershell
+.\iniciar.cmd
+```
+
+En orden:
+
+1. Revisa Node.js 24, pnpm 11 y Docker Desktop, e instala con `winget` lo que falte. Si Docker Desktop está instalado pero apagado, lo abre y espera a que arranque.
+2. Instala las dependencias. Si están rotas (pasa al copiar el proyecto con `node_modules`), las reinstala desde cero.
+3. Crea `.env` con llaves únicas si no existe. Un `.env` que ya existe no se modifica.
+4. Levanta PostgreSQL en Docker (puerto 5433) y aplica las migraciones.
+5. Pregunta cómo empezar si la base no tiene administrador:
+   - **Mi propio administrador:** base vacía. Escribes nombre, correo y contraseña (mínimo 12 caracteres); solo se guardan en la base local.
+   - **Datos de demostración:** desarrollos, lotes, clientes y ventas ficticios. Se entra con los botones "Autocompletar admin demo" (admin) y "Autocompletar cuenta demo" (portal).
+
+   Si la base ya tiene datos, puedes seguir con ellos, volver a cargar la demostración o borrarla y empezar de cero (pide confirmación).
+6. Arranca el admin (http://localhost:3000), el portal (http://localhost:3001) y el simulador de Quentli (puerto 8787), y abre el navegador.
+
+En el primer inicio de sesión, el admin pide activar la verificación en dos pasos (escanea el código QR con Google Authenticator, Microsoft Authenticator o similar y guarda los códigos de respaldo) y cambiar la contraseña inicial.
+
+- **Detener:** `Ctrl+C` en la ventana. **Volver a arrancar:** abre otra vez `iniciar.cmd`; lo que ya está listo se salta.
+- **Opciones:** `-Modo continuar|propio|demo|reiniciar` (evita la pregunta), `-SoloPreparar` (no arranca las apps), `-Reparar` (reinstala `node_modules` desde cero), `-SinNavegador`.
+- Usa siempre `localhost`, no `127.0.0.1`: el inicio de sesión rechaza ese origen.
+- Guarda una copia de `.env` fuera de la computadora: sin `LLAVES_CIFRADO` no se pueden leer los datos cifrados.
+- Docker Desktop no arranca solo con Windows. Recién instalado, ábrelo una vez, acepta sus términos y reinicia si lo pide; después vuelve a abrir `iniciar.cmd`.
+
+Es para uso local (pruebas, demostración o una sola computadora). Para un servidor, sigue [Replicar en un servidor nuevo limpio](#replicar-en-un-servidor-nuevo-limpio-producción--staging).
+
+## Arrancar en computadora nueva paso a paso (macOS, Linux o Windows)
 
 Con un solo flujo reproducible desde cero (genera `.env` con llaves criptográficas únicas, crea `.storage`/`.backups`, levanta Postgres 17, corre migraciones y siembra datos ficticios):
 

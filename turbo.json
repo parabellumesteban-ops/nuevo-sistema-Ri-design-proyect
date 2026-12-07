@@ -6,6 +6,7 @@
     "start": { "dependsOn": ["build"], "cache": false, "persistent": true },
     "typecheck": { "dependsOn": ["^typecheck"] },
     "test": { "cache": false },
-    "dev": { "cache": false, "persistent": true }
+    "dev": { "cache": false, "persistent": true },
+    "mock": { "cache": false, "persistent": true }
   }
 }

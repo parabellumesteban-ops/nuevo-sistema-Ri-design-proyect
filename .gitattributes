@@ -2,6 +2,9 @@
 # y las migraciones/scripts shell fallan si entran con CRLF desde Windows.
 * text=auto eol=lf
 *.sh text eol=lf
+# Los scripts de Windows van con CRLF: cmd.exe falla con algunas líneas en LF.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
 Dockerfile text eol=lf
 Caddyfile text eol=lf
 .githooks/* text eol=lf

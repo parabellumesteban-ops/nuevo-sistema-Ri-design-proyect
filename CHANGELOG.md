@@ -2,6 +2,11 @@
 
 Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+- Arranque rápido en Windows (`iniciar.cmd` → `scripts/iniciar.ps1`): instala con `winget` lo que falte (Node.js 24, pnpm 11, Docker Desktop), repara `node_modules` rotos, crea `.env` con llaves únicas solo si no existe, levanta PostgreSQL, migra, deja elegir entre administrador propio o datos de demostración y arranca admin, portal y simulador de Quentli (`turbo run dev mock`).
+
 ## [1.1.0] - 2026-12-07
 
 ### Personalización 360°, CMS del Portal y Gobierno Legal/Financiero
