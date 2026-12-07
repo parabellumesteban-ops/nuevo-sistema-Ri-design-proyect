@@ -60,7 +60,7 @@ La primera vez:
 4. Pide los datos del primer administrador: nombre, correo y contraseña (mínimo 12 caracteres, se escribe oculta y no se guarda en archivos).
 5. Arranca admin, portal, tareas programadas y Caddy, y espera a que estén sanos.
 6. Ofrece instalar el certificado de la autoridad local de Caddy en tu usuario de Windows para que el navegador confíe en las direcciones HTTPS (Windows pide confirmarlo).
-7. Abre **https://admin.localhost**. El portal está en **https://portal.localhost**.
+7. Abre en el navegador la página pública, **https://portal.localhost**, y el panel interno, **https://admin.localhost**. La página pública empieza sin desarrollos: se cargan desde el panel (Desarrollos, Lotes y Configuración).
 
 En el primer inicio de sesión el admin pide activar la verificación en dos pasos (escanea el QR con Google Authenticator, Microsoft Authenticator o similar y guarda los códigos de respaldo) y cambiar la contraseña inicial.
 

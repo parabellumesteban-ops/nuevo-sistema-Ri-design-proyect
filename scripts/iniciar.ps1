@@ -29,7 +29,7 @@
   Vuelve a compilar las imágenes con el código actual antes de arrancar (después de actualizar).
 
 .PARAMETER SinNavegador
-  No abre el navegador al terminar.
+  No abre en el navegador la página pública ni el panel interno al terminar.
 
 .EXAMPLE
   .\iniciar.cmd
@@ -421,8 +421,8 @@ Write-Paso 'Certificado HTTPS local'
 Install-CertificadoLocal
 
 Write-Paso 'Listo'
-Write-Host "    Admin:  $AdminUrl"
-Write-Host "    Portal: $PortalUrl"
+Write-Host "    Página pública (clientes y prospectos): $PortalUrl"
+Write-Host "    Panel interno (personal de Ruiz):       $AdminUrl"
 if ($correoAdmin) {
   Write-Host "    Entra con $correoAdmin. La primera vez el sistema te pide activar la verificación en"
   Write-Host '    dos pasos (escanea el QR con Google Authenticator, Microsoft Authenticator o similar,'
@@ -434,5 +434,10 @@ Write-Aviso 'Pendiente para operar con clientes reales:'
 Write-Aviso "  - Pagos en línea: faltan las credenciales productivas de Quentli ($ArchivoEnv)."
 Write-Aviso "  - Correo: falta el servidor SMTP; hoy los correos solo quedan en el registro ($ArchivoEnv)."
 
-if (-not $SinNavegador) { Start-Process $AdminUrl }
+if (-not $SinNavegador) {
+  # Abre las dos caras del sistema; el panel interno se abre al final para quedar al frente.
+  Start-Process $PortalUrl
+  Start-Sleep -Seconds 1
+  Start-Process $AdminUrl
+}
 exit 0
