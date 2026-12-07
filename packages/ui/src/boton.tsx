@@ -15,7 +15,8 @@ const estilos = cva(
   {
     variants: {
       variante: {
-        primario: 'bg-marca text-sobre-marca shadow-xs hover:bg-marca-fuerte hover:shadow-sm',
+        // Dorado corona con texto carbón (contraste AA); al pasar el cursor, dorado oscuro con texto blanco.
+        primario: 'bg-acento font-semibold text-oscuro shadow-xs hover:bg-marca-fuerte hover:text-sobre-marca hover:shadow-sm',
         secundario: 'border border-texto/25 bg-superficie text-texto hover:border-texto hover:bg-superficie-tenue',
         peligro: 'border border-peligro/40 bg-superficie text-peligro hover:bg-peligro-fondo',
         texto: 'text-editorial underline-offset-4 hover:text-marca-fuerte hover:underline',

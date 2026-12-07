@@ -2,29 +2,45 @@
 
 /**
  * @module @ruiz/ui/logo
- * Identidad gráfica SVG institucional (`IsotipoRuiz`, `LogotipoRuiz`) renderizada sin
- * recursos externos ni estilos inline.
+ * Identidad gráfica institucional: el monograma "RI" con corona de ruizinmobiliaria.com.
+ * Los SVG viven en `public/marca/` de cada app (mismo origen, compatible con la CSP `img-src 'self'`).
  */
 
 import { cn } from './cn'
 
-/** Isotipo arquitectónico rectilíneo en SVG (sin recursos de terceros ni estilos inline). */
+/** Rutas públicas de la marca. Cada app las sirve desde `public/marca/`. */
+export const MARCA = {
+  monogramaClaro: '/marca/ri-corona-claro.svg',
+  monogramaOscuro: '/marca/ri-corona-oscuro.svg',
+  enmarcadoClaro: '/marca/ri-enmarcado-claro.svg',
+  enmarcadoOscuro: '/marca/ri-enmarcado-oscuro.svg',
+  corona: '/marca/corona.svg',
+} as const
+
+/** Monograma "RI" con corona dorada. `claro` = letras blancas, para fondos oscuros. */
 export function IsotipoRuiz({ className, claro = false }: { className?: string; claro?: boolean }) {
   return (
-    <svg viewBox="0 0 36 36" fill="none" aria-hidden="true" className={cn('size-9 shrink-0', className)}>
-      <rect
-        x="1"
-        y="1"
-        width="34"
-        height="34"
-        rx="2"
-        className={claro ? 'fill-oscuro stroke-sobre-marca/30' : 'fill-oscuro stroke-oscuro'}
-        strokeWidth="1.5"
-      />
-      <path d="M9 26V14.5L18 9L27 14.5V26H9Z" className="stroke-sobre-marca/90" strokeWidth="1.75" strokeLinejoin="round" />
-      <path d="M14.5 26V18.5H21.5V26" className="stroke-sobre-marca/85" strokeWidth="1.75" strokeLinejoin="round" />
-      <path d="M18 9V14.5M9 20.5H14.5M21.5 20.5H27" className="stroke-acento" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
+    <img
+      src={claro ? MARCA.monogramaClaro : MARCA.monogramaOscuro}
+      alt=""
+      aria-hidden="true"
+      width={60}
+      height={100}
+      className={cn('h-11 w-auto shrink-0 object-contain', className)}
+    />
+  )
+}
+
+/** Logotipo enmarcado "RI · RUIZ INMOBILIARIA" (pie de página y portadas). */
+export function LogoEnmarcadoRuiz({ className, claro = false }: { className?: string; claro?: boolean }) {
+  return (
+    <img
+      src={claro ? MARCA.enmarcadoClaro : MARCA.enmarcadoOscuro}
+      alt="Ruiz Inmobiliaria"
+      width={94}
+      height={181}
+      className={cn('h-36 w-auto object-contain', className)}
+    />
   )
 }
 
@@ -33,7 +49,7 @@ export function LogotipoRuiz({ subtitulo, claro = false, className }: { subtitul
     <span className={cn('inline-flex items-center gap-3', className)}>
       <IsotipoRuiz claro={claro} />
       <span className="grid leading-tight">
-        <span className={cn('text-sm font-bold tracking-[0.14em] uppercase', claro ? 'text-sobre-marca' : 'text-texto')}>
+        <span className={cn('text-sm font-semibold tracking-[0.12em] uppercase', claro ? 'text-sobre-marca' : 'text-texto')}>
           Ruiz Inmobiliaria
         </span>
         {subtitulo ? (

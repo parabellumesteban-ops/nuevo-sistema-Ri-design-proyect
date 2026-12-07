@@ -2,6 +2,17 @@
 
 Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Cambiado
+- Identidad visual de ruizinmobiliaria.com en portal y admin: Montserrat como única tipografía, gris carbón `#4D4C4F` y dorado corona `#FCB640` (con dorado oscuro `#9A6B12` para texto sobre blanco), monograma "RI" con corona, logotipo enmarcado, favicon y botones principales dorados. Los logos viven en `public/marca/` (mismo origen, compatible con la CSP).
+- Pie del portal como el de la página institucional: domicilio y teléfono destacados, logotipo enmarcado, redes sociales de la configuración y afiliaciones (Contraloría de Jalisco, Cámara de Comercio de Guadalajara, Pro Integridad, AMPI).
+
+### Corregido
+- Admin: en tableta (768–1024 px) el botón "Mapa de funciones" tapaba el nombre de la sección; el sello de doble factor ya solo aparece desde 1024 px.
+- Admin en desarrollo: el indicador de Next.js quedaba encima del botón "Salir" del menú lateral; ahora va abajo a la derecha.
+- Portal en celular: una lista con opciones largas ensanchaba la página y el botón "Iniciar sesión" quedaba fuera de la pantalla; las listas ya no exceden su contenedor y el encabezado muestra solo el monograma.
+
 ## [1.1.0] - 2026-12-07
 
 ### Personalización 360°, CMS del Portal y Gobierno Legal/Financiero

@@ -1,22 +1,17 @@
 import { infra, obtenerConfiguracionPublica } from '@ruiz/operaciones'
 import type { Metadata } from 'next'
-import { Cormorant_Garamond, Montserrat } from 'next/font/google'
+import { Montserrat } from 'next/font/google'
 import type { ReactNode } from 'react'
 import { EncabezadoPortal } from '@/componentes/encabezado'
 import { PiePortal } from '@/componentes/pie'
 import './globals.css'
 
+// Tipografía única de la página institucional. next/font la descarga al compilar y la sirve
+// desde el mismo origen (la CSP no permite fuentes de Google en tiempo de ejecución).
 const montserrat = Montserrat({
   subsets: ['latin'],
   weight: ['300', '400', '500', '600', '700'],
   variable: '--font-sans-ruiz',
-  display: 'swap',
-})
-
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-serif-ruiz',
   display: 'swap',
 })
 
@@ -50,7 +45,7 @@ export const dynamic = 'force-dynamic'
 export default async function Raiz({ children }: { children: ReactNode }) {
   const config = await obtenerConfiguracionPublica(infra().db).catch(() => undefined)
   return (
-    <html lang="es-MX" className={`${montserrat.variable} ${cormorant.variable}`}>
+    <html lang="es-MX" className={montserrat.variable}>
       <body className="relative flex min-h-dvh flex-col bg-fondo text-texto antialiased">
         <a
           href="#contenido-principal"

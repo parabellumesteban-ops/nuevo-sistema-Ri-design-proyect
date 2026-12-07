@@ -141,7 +141,7 @@ export function CatalogoDesarrollos({
               'boton-animado inline-flex h-10 cursor-pointer items-center gap-2 rounded-sm border px-3.5 text-xs font-semibold',
               soloDisponibles
                 ? 'border-acento bg-acento text-texto'
-                : 'border-sobre-marca/25 bg-[#22252e] text-sobre-marca hover:border-acento hover:text-acento',
+                : 'border-sobre-marca/25 bg-[#3f3e41] text-sobre-marca hover:border-acento hover:text-acento',
             )}
           >
             <span className={cn('size-2 rounded-full', soloDisponibles ? 'bg-texto' : 'bg-acento')} aria-hidden="true" />
@@ -185,7 +185,7 @@ export function CatalogoDesarrollos({
       </div>
 
       {filtrados.length === 0 ? (
-        <div className="animar-producto-abajo border border-sobre-marca/15 bg-[#22252e] p-10 text-center text-sm text-sobre-marca/80">
+        <div className="animar-producto-abajo border border-sobre-marca/15 bg-[#3f3e41] p-10 text-center text-sm text-sobre-marca/80">
           Ningún desarrollo coincide con tu búsqueda actual.
         </div>
       ) : (
@@ -195,7 +195,7 @@ export function CatalogoDesarrollos({
             return (
               <li key={d.id} className="animar-producto-abajo">
                 <RevelarScroll direccion="abajo" retardo={retardo} className="h-full">
-                  <article className="group flex h-full flex-col overflow-hidden rounded-none border border-sobre-marca/12 bg-[#22252e] text-sobre-marca transition-colors duration-200 hover:border-acento/60">
+                  <article className="group flex h-full flex-col overflow-hidden rounded-none border border-sobre-marca/12 bg-[#3f3e41] text-sobre-marca transition-colors duration-200 hover:border-acento/60">
                     <div className="relative border-b border-sobre-marca/10 bg-oscuro">
                       <GaleriaInmueble
                         imagenes={galeria.map((img, i) => ({

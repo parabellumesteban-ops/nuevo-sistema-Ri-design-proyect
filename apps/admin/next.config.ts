@@ -12,6 +12,8 @@ const encabezados = [
 const config: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // En desarrollo, el indicador de Next.js iba abajo a la izquierda, encima del botón "Salir" del menú lateral.
+  devIndicators: { position: 'bottom-right' },
   // Los paquetes internos se consumen como TypeScript, sin paso de build.
   transpilePackages: ['@ruiz/auth', '@ruiz/config', '@ruiz/db', '@ruiz/dominio', '@ruiz/operaciones', '@ruiz/quentli', '@ruiz/ui'],
   serverExternalPackages: ['@react-pdf/renderer', 'nodemailer', 'pino'],

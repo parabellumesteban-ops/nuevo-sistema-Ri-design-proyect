@@ -100,7 +100,7 @@ export function NavPortal({ enlaces, enlacesMovil }: { enlaces: EnlaceNavPortal[
               title={DESCRIPCION_PORTAL[e.href]}
               className={cn(
                 'enlace-menu-sereno py-1.5 text-xs whitespace-nowrap xl:text-sm',
-                activo ? 'font-medium text-acento' : 'font-light text-sobre-marca hover:text-acento',
+                activo ? 'font-semibold text-acento' : 'font-normal text-sobre-marca hover:text-acento',
               )}
             >
               {e.etiqueta}

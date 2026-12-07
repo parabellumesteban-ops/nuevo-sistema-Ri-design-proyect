@@ -128,7 +128,8 @@ export function BarraContextualAdmin({ enlaces }: { enlaces: EnlaceSidebar[] }) 
             <span className="shrink-0 border border-acento/35 bg-oscuro-suave px-2 py-0.5 text-[10px] font-semibold tracking-wider text-acento uppercase">
               {enlaceActivo.grupo}
             </span>
-            <span className="shrink-0 font-semibold text-sobre-marca">{enlaceActivo.etiqueta}</span>
+            {/* Se recorta en anchos de tableta en vez de quedar debajo del botón "Mapa de funciones". */}
+            <span className="min-w-0 truncate font-semibold text-sobre-marca">{enlaceActivo.etiqueta}</span>
             {descripcionActiva ? (
               <span className="hidden truncate text-sobre-marca/65 xl:inline">· {descripcionActiva}</span>
             ) : null}

@@ -224,7 +224,7 @@ export default async function PaginaDesarrollo({ params }: { params: Promise<{ i
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {editorial.amenidades.map((amenidad, idx) => (
-              <div key={amenidad} className="border border-lujo/25 bg-[#22252e] px-4 py-3.5 text-center">
+              <div key={amenidad} className="border border-lujo/25 bg-[#3f3e41] px-4 py-3.5 text-center">
                 <span className="cifra block text-[10px] font-bold tracking-widest text-lujo/75 uppercase">
                   {String(idx + 1).padStart(2, '0')}
                 </span>
@@ -235,7 +235,7 @@ export default async function PaginaDesarrollo({ params }: { params: Promise<{ i
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {editorial.galeriaAmenidades.map((img) => (
-              <div key={img.src + img.alt} className="group relative aspect-[16/10] overflow-hidden border border-sobre-marca/15 bg-[#22252e]">
+              <div key={img.src + img.alt} className="group relative aspect-[16/10] overflow-hidden border border-sobre-marca/15 bg-[#3f3e41]">
                 <img src={img.src} alt={img.alt} className="size-full object-cover transition-transform duration-700 group-hover:scale-105" />
                 <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-oscuro/90 via-oscuro/20 to-transparent" />
                 {img.titulo ? (
@@ -382,7 +382,7 @@ export default async function PaginaDesarrollo({ params }: { params: Promise<{ i
               </div>
               <ul className="grid gap-3 text-xs leading-relaxed text-sobre-marca/85">
                 {editorial.pilares.map((pilar) => (
-                  <li key={pilar.codigo} className="border-l-2 border-lujo bg-[#22252e] px-4 py-3">
+                  <li key={pilar.codigo} className="border-l-2 border-lujo bg-[#3f3e41] px-4 py-3">
                     <strong className="text-lujo">
                       {pilar.codigo}. {pilar.titulo}:
                     </strong>{' '}
