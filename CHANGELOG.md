@@ -7,6 +7,10 @@ Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguien
 ### Añadido
 - Versión comercial en Windows (`iniciar.cmd` → `scripts/iniciar.ps1`): instala Docker Desktop si falta, genera `.env.produccion` con llaves únicas, compila las imágenes de producción, crea el primer administrador sin guardar su contraseña en archivos, arranca `docker-compose.prod.yml` con HTTPS (Caddy, `admin.localhost` / `portal.localhost`), espera a que los servicios estén sanos y ofrece confiar en el certificado local. `-Detener` y `-Recompilar`.
 - Entorno de desarrollo en Windows (`scripts/desarrollo.ps1`): instala Node.js 24, pnpm 11 y Docker Desktop si faltan, repara `node_modules` rotos, crea `.env`, migra, permite datos de demostración y arranca admin, portal y simulador de Quentli (`turbo run dev mock`).
+- Servidor dedicado con Ubuntu Server 24.04 y Cockpit (`deploy/ubuntu/instalar.sh`, guía `docs/servidor-ubuntu-cockpit.md`): instala Docker Engine y Cockpit, aplica la seguridad con SSH y Cockpit solo desde la red de la oficina, pide los dominios, genera `.env.produccion`, compila, crea el primer administrador y deja RuizOS como servicio `ruizos` de systemd.
+- Comando `ruizos` para operar el servidor: `estado`, `registros`, `iniciar`/`detener`/`reiniciar`, `respaldar`, `restaurar`, `copiar-llaves`, `editar-config`, `actualizar` (respalda, `git pull`, compila y aplica) y `verificar`. Al conectar una USB con la etiqueta `RUIZRESP` se copian solos los paquetes cifrados que falten.
+- `ADMIN_REDES_PERMITIDAS`: Caddy limita el panel interno a las redes indicadas (por omisión, todas).
+- `deploy/endurecer-servidor-linux.sh`: `--red-local <CIDR>` (SSH solo desde esa red), `--cockpit` (9090 solo desde la red local) y `--permitir-clave-ssh`.
 
 ### Cambiado
 - `docker-compose.prod.yml` acepta otro archivo de entorno con `RUIZ_ENV_FILE` (por omisión `.env`), para convivir con el `.env` de desarrollo, y `CADDY_ESCUCHA` para publicar 80/443 solo en una interfaz (por omisión, todas).
@@ -14,6 +18,7 @@ Todos los cambios relevantes de **RuizOS** se documentan en este archivo siguien
 - Pie del portal como el de la página institucional: domicilio y teléfono destacados, logotipo enmarcado, redes sociales de la configuración y afiliaciones (Contraloría de Jalisco, Cámara de Comercio de Guadalajara, Pro Integridad, AMPI).
 
 ### Corregido
+- `pnpm setup:server` ya deja un `.env` que arranca con `docker-compose.prod.yml`: `NODE_ENV=production`, `DATABASE_URL` y `DATABASE_URL_MIGRACIONES` hacia el servicio `db` con las contraseñas generadas y `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` (el compose los exige aunque el perfil `minio` esté apagado). La guía de despliegue suma `pnpm install` antes de `pnpm prod:check`.
 - Admin: en tableta (768–1024 px) el botón "Mapa de funciones" tapaba el nombre de la sección; el sello de doble factor ya solo aparece desde 1024 px.
 - Admin en desarrollo: el indicador de Next.js quedaba encima del botón "Salir" del menú lateral; ahora va abajo a la derecha.
 - Portal en celular: una lista con opciones largas ensanchaba la página y el botón "Iniciar sesión" quedaba fuera de la pantalla; las listas ya no exceden su contenedor y el encabezado muestra solo el monograma.

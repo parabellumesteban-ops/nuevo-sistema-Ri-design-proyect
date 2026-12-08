@@ -1,0 +1,3 @@
+# Al conectar un USB (o su partición) con la etiqueta RUIZRESP, copia ahí los respaldos cifrados de
+# RuizOS con ruizos-copia-usb@.service. El USB de llaves (RUIZLLAVES) nunca se copia solo.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="RUIZRESP|ruizresp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ruizos-copia-usb@%k.service"

@@ -361,6 +361,16 @@ describe('Fase 1 — Endurecimiento de producción, Caddyfile, Docker Compose y 
       expect.arrayContaining(['origenes_iguales', 'llave_hmac_reutilizada', 'quentli_mock', 'correo_consola']),
     )
 
+    // Valores provisionales que dejan iniciar.ps1 y deploy/ubuntu/instalar.sh sin cuenta de Quentli
+    const pendiente = (env: Record<string, string>) =>
+      mod.evaluarEntornoProduccion({ ...envProdSano, ...env }, { estricto: true }).find((h) => h.codigo === 'quentli_pendiente')?.estado
+    expect(pendiente({ QUENTLI_API_URL: 'https://quentli.invalid' })).toBe('FALLO')
+    expect(pendiente({ QUENTLI_API_KEY: 'PENDIENTE-cuenta-productiva-de-Quentli' })).toBe('FALLO')
+    expect(
+      mod.evaluarEntornoProduccion({ ...envProdSano, QUENTLI_API_URL: 'https://quentli.invalid' }, { estricto: false })
+        .find((h) => h.codigo === 'quentli_pendiente')?.estado,
+    ).toBe('AVISO')
+
     // Validar archivos reales del repositorio
     expect(mod.evaluarGitignore(await readFile(path.join(RAIZ, '.gitignore'), 'utf8'))[0]?.estado).toBe('OK')
     expect(mod.evaluarCaddyfile(await readFile(path.join(RAIZ, 'deploy/Caddyfile'), 'utf8'))[0]?.estado).toBe('OK')

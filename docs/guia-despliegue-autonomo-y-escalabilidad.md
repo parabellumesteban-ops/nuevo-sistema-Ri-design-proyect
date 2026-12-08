@@ -8,6 +8,8 @@
 > - Cuestionario ejecutivo de aprobaciones para Dirección / Legal: [`docs/checklist-aprobacion-direccion.md`](./checklist-aprobacion-direccion.md)
 > - Manual técnico del código y esquema SQL: [`docs/manual-tecnico-codigo.md`](./manual-tecnico-codigo.md)
 > - Matriz de permisos RBAC: [`docs/matriz-permisos.md`](./matriz-permisos.md)
+>
+> **¿Una sola PC dedicada con Ubuntu Server y Cockpit?** Usa el instalador `deploy/ubuntu/instalar.sh` y sigue [`docs/servidor-ubuntu-cockpit.md`](./servidor-ubuntu-cockpit.md): hace los Días 0 y 1 de esta guía en un solo paso y deja el comando `ruizos` para operar el servidor.
 
 ---
 
@@ -51,6 +53,7 @@ Ejecutar en un servidor limpio **Ubuntu 24.04 LTS** o **Debian 12**:
    ```bash
    git clone <URL_REPO_PRIVADO_GITEA_O_GITHUB> /opt/ruiz-v2
    cd /opt/ruiz-v2
+   pnpm install --frozen-lockfile   # lo necesitan pnpm prod:check y los comandos backup:* del host
    ```
 
 ### 3.2 Endurecimiento automatizado del host (`deploy/endurecer-servidor-linux.sh`)
@@ -79,7 +82,7 @@ pnpm setup:server
 chmod 600 .env
 ```
 
-Edita `.env` (sin copiar llaves de desarrollo ni de `.env.example`) y verifica estos campos obligatorios:
+`setup:server` genera las llaves y contraseñas, deja `NODE_ENV=production`, escribe `DATABASE_URL` y `DATABASE_URL_MIGRACIONES` hacia el servicio `db` con esas contraseñas y crea `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` (`docker-compose.prod.yml` las exige aunque el perfil `minio` esté apagado). Edita `.env` (sin copiar llaves de desarrollo ni de `.env.example`) y verifica estos campos obligatorios:
 
 ```env
 NODE_ENV=production
@@ -88,6 +91,8 @@ PORTAL_URL=https://tudominio.mx
 ADMIN_DOMAIN=admin.tudominio.mx
 PORTAL_DOMAIN=tudominio.mx
 TRUST_CLOUDFLARE=false
+# Opcional: panel interno solo desde la oficina y la VPN (vacío = desde cualquier red)
+# ADMIN_REDES_PERMITIDAS=192.168.1.0/24 100.64.0.0/10
 
 # PostgreSQL con separación de roles (migrador vs runtime ruiz_app)
 POSTGRES_USER=ruiz
@@ -128,6 +133,10 @@ BACKUP_AUTO_EXPORT=true
 BACKUP_HORA_UTC=9
 BACKUP_RETENCION_DIAS=14
 BACKUP_EXPORT_PASSPHRASE=<frase-de-paso-fuerte-min-20-chars>
+
+# MinIO apagado, pero docker-compose.prod.yml exige las variables (las genera setup:server)
+MINIO_ROOT_USER=<generado-por-setup-server>
+MINIO_ROOT_PASSWORD=<generado-por-setup-server>
 ```
 
 > **Custodia "Doble Sobre" (obligatoria antes de capturar el primer cliente real):**  

@@ -40,6 +40,16 @@ function esHostLocalUrl(urlStr) {
   }
 }
 
+/** Dominio reservado `.invalid` (RFC 2606): los instaladores lo usan para que no salga ninguna petición. */
+function esUrlReservadaInvalida(urlStr) {
+  try {
+    const { hostname } = new globalThis.URL(urlStr)
+    return hostname === 'invalid' || hostname.endsWith('.invalid')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Evalúa las reglas de seguridad de entorno sin incluir jamás valores secretos en los hallazgos.
  */
@@ -127,6 +137,9 @@ export function evaluarEntornoProduccion(envMap, { estricto = false } = {}) {
     agregar(nivelProd, 'quentli_incompleto', 'Faltan variables de Quentli (QUENTLI_API_URL, QUENTLI_API_KEY o QUENTLI_WEBHOOK_SECRET >= 16).')
   } else if (esHostLocalUrl(qUrl) || QUENTLI_KEYS_NO_PROD.has(qKey) || QUENTLI_SECRETS_NO_PROD.has(qWebhook)) {
     agregar(nivelProd, 'quentli_mock', 'Quentli apunta al simulador o usa credenciales ficticias (requiere credenciales reales en producción).')
+  } else if (esUrlReservadaInvalida(qUrl) || /^PENDIENTE/i.test(qKey)) {
+    // Valores provisionales de iniciar.ps1 y deploy/ubuntu/instalar.sh mientras no hay cuenta productiva.
+    agregar(nivelProd, 'quentli_pendiente', 'Quentli sigue con los valores provisionales del instalador: los pagos en línea no funcionan hasta capturar las credenciales productivas.')
   } else {
     agregar('OK', 'quentli', 'Credenciales de Quentli configuradas fuera de valores mock/demo.')
   }

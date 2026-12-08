@@ -1,0 +1,583 @@
+#!/usr/bin/env bash
+# =============================================================================
+# ruizos: opera RuizOS en el servidor Ubuntu. Lo instala deploy/ubuntu/instalar.sh en /usr/local/bin.
+# La carpeta del sistema sale de /etc/default/ruizos (RUIZOS_DIR); por omisión, /opt/ruizos.
+# Ejecuta "ruizos ayuda" para ver los comandos. Casi todos necesitan sudo.
+# =============================================================================
+set -euo pipefail
+
+RUIZOS_DIR=/opt/ruizos
+# shellcheck disable=SC1091
+[[ -r /etc/default/ruizos ]] && . /etc/default/ruizos
+ARCHIVO_ENV=.env.produccion
+PROYECTO=ruizos
+ETIQUETA_USB_RESPALDOS=RUIZRESP
+ETIQUETA_USB_LLAVES=RUIZLLAVES
+PUNTO_MONTAJE=/run/ruizos-usb
+LONGITUD_MINIMA_CLAVE=12
+IMAGEN_APP=ruizos-app:local
+IMAGEN_MIGRADOR=ruizos-migrator:local
+
+paso() { printf '\n==> %s\n' "$*"; }
+bien() { printf '    %s\n' "$*"; }
+aviso() { printf '    AVISO: %s\n' "$*" >&2; }
+fallar() {
+  printf '\nNo se pudo continuar: %s\n' "$*" >&2
+  exit 1
+}
+
+requerir_root() {
+  [[ $(id -u) -eq 0 ]] || fallar "este comando necesita permisos de administrador: sudo ruizos $1"
+}
+
+entrar_a_raiz() {
+  cd "$RUIZOS_DIR" 2>/dev/null || fallar "no existe la carpeta $RUIZOS_DIR (revisa /etc/default/ruizos)."
+  [[ -f docker-compose.prod.yml ]] || fallar "$RUIZOS_DIR no contiene docker-compose.prod.yml."
+  [[ -f $ARCHIVO_ENV ]] || fallar "falta $RUIZOS_DIR/$ARCHIVO_ENV: corre primero sudo bash deploy/ubuntu/instalar.sh"
+}
+
+# docker compose con la configuración de producción de este servidor.
+dc() {
+  docker compose -p "$PROYECTO" --project-directory "$RUIZOS_DIR" --env-file "$RUIZOS_DIR/$ARCHIVO_ENV" \
+    -f "$RUIZOS_DIR/docker-compose.prod.yml" --profile tls "$@"
+}
+
+# Lee una variable de .env.produccion sin ejecutar el archivo.
+valor_env() {
+  sed -n "s/^$1=//p" "$RUIZOS_DIR/$ARCHIVO_ENV" | tail -n 1
+}
+
+dir_respaldos() {
+  local d
+  d=$(valor_env BACKUP_HOST_DIR)
+  d=${d:-./.backups}
+  [[ $d == /* ]] || d="$RUIZOS_DIR/${d#./}"
+  printf '%s' "$d"
+}
+
+ultimo_paquete() {
+  local d
+  d=$(dir_respaldos)
+  # shellcheck disable=SC2012
+  ls -1t "$d"/respaldo-*.ruizbackup.enc 2>/dev/null | head -n 1 || true
+}
+
+# git como el dueño de la carpeta, para no dejar archivos de root dentro del repositorio.
+git_repo() {
+  local dueno
+  dueno=$(stat -c %U "$RUIZOS_DIR")
+  if [[ $dueno == root ]]; then
+    git -C "$RUIZOS_DIR" "$@"
+  else
+    sudo -u "$dueno" git -C "$RUIZOS_DIR" "$@"
+  fi
+}
+
+confirmar() {
+  local r
+  read -r -p "    $1 (s/N) " r || true
+  [[ ${r,,} == s || ${r,,} == si || ${r,,} == sí ]]
+}
+
+ip_local() {
+  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}'
+}
+
+imagenes_listas() {
+  docker image inspect "$IMAGEN_APP" "$IMAGEN_MIGRADOR" >/dev/null 2>&1
+}
+
+# --- Comandos -----------------------------------------------------------------
+
+cmd_compilar() {
+  requerir_root compilar
+  entrar_a_raiz
+  local commit
+  commit=$(git_repo rev-parse --short HEAD 2>/dev/null) || fallar "$RUIZOS_DIR no es un repositorio git."
+  paso "Compilando las imágenes de producción (versión $commit)"
+  bien 'Con un procesador de 2 núcleos tarda bastante; no cierres esta ventana.'
+  if [[ -n $(git_repo status --porcelain --untracked-files=no) ]]; then
+    aviso 'Hay cambios sin commit en la carpeta; no se incluyen (se compila la versión confirmada en git).'
+  fi
+  local objetivo etiqueta
+  for objetivo in migrator runner; do
+    etiqueta=$IMAGEN_APP
+    [[ $objetivo == migrator ]] && etiqueta=$IMAGEN_MIGRADOR
+    git_repo archive --format=tar HEAD | docker build --target "$objetivo" -t "$etiqueta" - ||
+      fallar "falló la compilación ($objetivo); mira el mensaje de arriba."
+  done
+  bien 'Imágenes listas.'
+}
+
+numero_admins() {
+  local usuario base tabla
+  usuario=$(valor_env POSTGRES_USER)
+  base=$(valor_env POSTGRES_DB)
+  tabla=$(dc exec -T db psql -U "${usuario:-ruiz}" -d "${base:-ruiz}" -tAc \
+    "select to_regclass('public.perfiles_staff') is not null") || fallar 'no pude consultar la base de datos.'
+  if [[ $(tr -d '[:space:]' <<<"$tabla") != t ]]; then
+    echo 0
+    return
+  fi
+  dc exec -T db psql -U "${usuario:-ruiz}" -d "${base:-ruiz}" -tAc \
+    "select count(*) from perfiles_staff where rol = 'admin' and activo" | tr -d '[:space:]'
+}
+
+cmd_crear_admin() {
+  requerir_root crear-admin
+  entrar_a_raiz
+  imagenes_listas || cmd_compilar
+  dc up -d --wait db >/dev/null || fallar 'no arrancó la base de datos.'
+  if (($(numero_admins) > 0)); then
+    bien 'Ya existe un administrador activo. Las demás cuentas se crean desde el panel (Usuarios).'
+    return 0
+  fi
+
+  paso 'Primer administrador'
+  bien 'La contraseña se escribe oculta y no se guarda en ningún archivo.'
+  local nombre correo clave repetida
+  read -r -p '    Nombre completo: ' nombre
+  nombre=${nombre:-Administrador Principal}
+  while :; do
+    read -r -p '    Correo: ' correo
+    correo=${correo,,}
+    [[ $correo =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] && break
+    aviso 'Escribe un correo válido.'
+  done
+  while :; do
+    read -r -s -p "    Contraseña (mínimo $LONGITUD_MINIMA_CLAVE caracteres): " clave
+    echo
+    if ((${#clave} < LONGITUD_MINIMA_CLAVE)); then
+      aviso "Debe tener al menos $LONGITUD_MINIMA_CLAVE caracteres."
+      continue
+    fi
+    read -r -s -p '    Repite la contraseña: ' repetida
+    echo
+    [[ $clave == "$repetida" ]] && break
+    aviso 'No coinciden. Intenta de nuevo.'
+  done
+
+  # Viajan al contenedor como variables de un subproceso (-e NOMBRE sin valor): no tocan el disco ni
+  # la línea de comandos, y desaparecen al terminar.
+  local salida codigo=0
+  salida=$(
+    export INIT_ADMIN_NOMBRE=$nombre INIT_ADMIN_EMAIL=$correo INIT_ADMIN_PASSWORD=$clave
+    dc run --rm -e INIT_ADMIN_NOMBRE -e INIT_ADMIN_EMAIL -e INIT_ADMIN_PASSWORD migrate 2>&1
+  ) || codigo=$?
+  clave=''
+  repetida=''
+  if ((codigo != 0)) || ! grep -Eq '"creado":[[:space:]]*true' <<<"$salida"; then
+    printf '%s\n' "$salida"
+    fallar 'no se creó el administrador (mira el mensaje de arriba).'
+  fi
+  bien "Administrador creado: $correo"
+}
+
+cmd_esperar() {
+  entrar_a_raiz
+  local limite=$((SECONDS + ${1:-900}))
+  local -A est
+  local linea servicio
+  paso 'Esperando a que admin, portal y HTTPS estén listos'
+  while :; do
+    est=()
+    while IFS= read -r linea; do
+      servicio=${linea%%|*}
+      [[ -n $servicio ]] && est[$servicio]=$linea
+    done < <(dc ps --all --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null)
+    if [[ ${est[migrate]:-} == migrate\|exited\|* && ${est[migrate]##*|} != 0 ]]; then
+      dc logs --tail 40 migrate
+      fallar 'fallaron las migraciones de la base de datos (mira el registro de arriba).'
+    fi
+    if [[ ${est[admin]:-} == admin\|running\|healthy\|* && ${est[portal]:-} == portal\|running\|healthy\|* &&
+      ${est[caddy]:-} == caddy\|running\|* ]]; then
+      bien 'Todo está corriendo.'
+      return 0
+    fi
+    if ((SECONDS > limite)); then
+      dc ps --all
+      dc logs --tail 30 admin portal caddy
+      fallar 'los servicios no quedaron listos a tiempo (mira el estado y el registro de arriba).'
+    fi
+    sleep 5
+  done
+}
+
+cmd_estado() {
+  requerir_root estado
+  entrar_a_raiz
+  paso 'Servicios'
+  dc ps --all --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Status}}'
+
+  paso 'Respuesta de las aplicaciones (dentro del servidor)'
+  local app puerto codigo
+  for app in admin portal; do
+    puerto=$(valor_env "${app^^}_PORT")
+    [[ -n $puerto ]] || { [[ $app == admin ]] && puerto=3000 || puerto=3001; }
+    codigo=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$puerto/api/salud" || true)
+    bien "$app: HTTP ${codigo:-sin respuesta} $([[ $codigo == 200 ]] && echo '(bien)' || echo '(revisa: sudo ruizos registros '"$app"')')"
+  done
+
+  paso 'Certificados HTTPS (Let'"'"'s Encrypt)'
+  local certificados
+  certificados=$(dc logs --no-color caddy 2>/dev/null |
+    grep -E 'certificate obtained successfully|could not get certificate|obtaining certificate' |
+    sed -E 's/.*"msg":"([^"]+)".*"identifier":"([^"]+)".*/\2: \1/' | tail -n 4 || true)
+  if [[ -n $certificados ]]; then
+    printf '%s\n' "$certificados" | sed 's/^/    /'
+  else
+    bien 'Sin novedades recientes (si ya hay certificado, Caddy lo renueva solo).'
+  fi
+  bien "Dominios: portal $(valor_env PORTAL_DOMAIN) · panel $(valor_env ADMIN_DOMAIN)"
+
+  paso 'Respaldos'
+  local paquete
+  paquete=$(ultimo_paquete)
+  if [[ -n $paquete ]]; then
+    bien "Último paquete cifrado: $(basename "$paquete") ($(date -r "$paquete" '+%Y-%m-%d %H:%M'))"
+  else
+    aviso 'Todavía no hay paquetes cifrados (el primero se genera de madrugada o con: sudo ruizos respaldar).'
+  fi
+
+  paso 'Disco'
+  df -h "$RUIZOS_DIR" | sed 's/^/    /'
+  bien "Cockpit: https://$(ip_local):9090 (solo desde la red de la oficina)"
+}
+
+cmd_respaldar() {
+  requerir_root respaldar
+  entrar_a_raiz
+  paso 'Respaldo de la base de datos y los documentos (verificado)'
+  dc --profile ops run --rm backup || fallar 'falló el respaldo (mira el mensaje de arriba).'
+  paso 'Paquete cifrado para sacarlo del servidor'
+  dc --profile ops run --rm backup node scripts/respaldo-sistema.mjs --exportar ||
+    fallar 'falló la exportación cifrada (mira el mensaje de arriba).'
+  bien "Listo: $(basename "$(ultimo_paquete)")"
+}
+
+# Copia a <destino>/ruizos-respaldos los paquetes cifrados que falten. No borra nada en el destino.
+copiar_respaldos_a() {
+  local destino="$1/ruizos-respaldos" origen
+  origen=$(dir_respaldos)
+  shopt -s nullglob
+  local paquetes=("$origen"/respaldo-*.ruizbackup.enc)
+  shopt -u nullglob
+  if ((${#paquetes[@]} == 0)); then
+    aviso "todavía no hay paquetes cifrados en $origen (el primero se genera de madrugada o con: sudo ruizos respaldar)."
+    return 1
+  fi
+  mkdir -p "$destino"
+  local f nombre tamano libre copiados=0 ya_estaban=0 fallidos=0
+  for f in "${paquetes[@]}"; do
+    nombre=$(basename "$f")
+    tamano=$(stat -c %s "$f")
+    if [[ -f $destino/$nombre && $(stat -c %s "$destino/$nombre") == "$tamano" ]]; then
+      ya_estaban=$((ya_estaban + 1))
+      continue
+    fi
+    libre=$(df -B1 --output=avail "$destino" | tail -n 1 | tr -d ' ')
+    if ((libre < tamano + 10485760)); then
+      aviso "ya no cabe $nombre en el destino: libera espacio (puedes borrar los paquetes más viejos)."
+      fallidos=$((fallidos + 1))
+      break
+    fi
+    cp "$f" "$destino/$nombre.parcial"
+    mv -f "$destino/$nombre.parcial" "$destino/$nombre"
+    if [[ -f $f.sha256 ]]; then
+      cp "$f.sha256" "$destino/"
+      if ! (cd "$destino" && sha256sum -c --quiet "$nombre.sha256" >/dev/null 2>&1); then
+        aviso "la copia de $nombre no coincide con su huella SHA-256; se descarta."
+        rm -f "$destino/$nombre" "$destino/$nombre.sha256"
+        fallidos=$((fallidos + 1))
+        continue
+      fi
+    fi
+    copiados=$((copiados + 1))
+    bien "Copiado: $nombre"
+  done
+  sync
+  {
+    echo "RuizOS: copia de respaldos cifrados"
+    echo "Fecha: $(date '+%Y-%m-%d %H:%M %Z')"
+    echo "Copiados: $copiados · ya estaban: $ya_estaban · con problema: $fallidos"
+    echo "Más reciente: $(basename "${paquetes[-1]}")"
+    echo "Para restaurar se necesitan también las llaves de .env.produccion (USB RUIZLLAVES), que NO van aquí."
+  } >"$1/ULTIMA-COPIA-RUIZOS.txt"
+  sync
+  bien "Copiados $copiados, ya estaban $ya_estaban, con problema $fallidos."
+  ((fallidos == 0))
+}
+
+montar_usb() {
+  local dispositivo=$1 tipo
+  tipo=$(blkid -o value -s TYPE "$dispositivo" 2>/dev/null || true)
+  [[ $tipo == ntfs ]] && tipo=ntfs3
+  mkdir -p "$PUNTO_MONTAJE"
+  mountpoint -q "$PUNTO_MONTAJE" && umount "$PUNTO_MONTAJE"
+  mount ${tipo:+-t "$tipo"} -o noexec,nosuid,nodev "$dispositivo" "$PUNTO_MONTAJE" ||
+    fallar "no pude abrir $dispositivo (${tipo:-formato desconocido}). Formatea el USB como exFAT."
+}
+
+desmontar_usb() {
+  sync
+  mountpoint -q "$PUNTO_MONTAJE" && umount "$PUNTO_MONTAJE" || true
+}
+
+buscar_usb() {
+  local etiqueta=$1
+  blkid -L "$etiqueta" 2>/dev/null || blkid -L "${etiqueta,,}" 2>/dev/null || true
+}
+
+cmd_copiar_usb() {
+  requerir_root copiar-usb
+  entrar_a_raiz
+  local dispositivo=${1:-}
+  [[ -n $dispositivo ]] || dispositivo=$(buscar_usb "$ETIQUETA_USB_RESPALDOS")
+  [[ -b $dispositivo ]] ||
+    fallar "no encontré un USB con la etiqueta $ETIQUETA_USB_RESPALDOS. Conéctalo (formato exFAT, etiqueta $ETIQUETA_USB_RESPALDOS)."
+  paso "Copiando los respaldos cifrados al USB ($dispositivo)"
+  montar_usb "$dispositivo"
+  trap desmontar_usb EXIT
+  local resultado=0
+  copiar_respaldos_a "$PUNTO_MONTAJE" || resultado=$?
+  desmontar_usb
+  trap - EXIT
+  bien 'Ya puedes retirar el USB.'
+  return "$resultado"
+}
+
+cmd_copiar_respaldos_a() {
+  requerir_root copiar-respaldos-a
+  entrar_a_raiz
+  [[ -d ${1:-} ]] || fallar 'indica una carpeta existente, por ejemplo: sudo ruizos copiar-respaldos-a /mnt/nas'
+  copiar_respaldos_a "$1"
+}
+
+cmd_copiar_llaves() {
+  requerir_root copiar-llaves
+  entrar_a_raiz
+  local dispositivo
+  dispositivo=$(buscar_usb "$ETIQUETA_USB_LLAVES")
+  [[ -b $dispositivo ]] ||
+    fallar "no encontré un USB con la etiqueta $ETIQUETA_USB_LLAVES (formato exFAT). Usa uno distinto al de respaldos."
+  paso "Copiando las llaves de esta instalación al USB ($dispositivo)"
+  montar_usb "$dispositivo"
+  trap desmontar_usb EXIT
+  local nombre
+  nombre="ruizos-llaves-$(date +%Y-%m-%d).env"
+  cp "$ARCHIVO_ENV" "$PUNTO_MONTAJE/$nombre"
+  desmontar_usb
+  trap - EXIT
+  bien "Copiado como $nombre. Guarda este USB bajo llave, separado del servidor y de los USB de respaldo:"
+  bien 'sin estas llaves los respaldos no se pueden leer, y con ellas cualquiera podría leerlos.'
+}
+
+cmd_verificar() {
+  requerir_root verificar
+  entrar_a_raiz
+  imagenes_listas || fallar 'faltan las imágenes; corre sudo ruizos compilar.'
+  paso 'Verificación de producción (no muestra secretos)'
+  # En el contenedor de respaldos: tiene las variables de .env.produccion, psql y la red interna
+  # (para revisar en vivo el rol ruiz_app). Lee el Caddyfile y el compose de esta carpeta.
+  dc --profile ops run --rm --no-deps -v "$RUIZOS_DIR:/w:ro" -w /w -e BACKUP_DIR=/app/.backups \
+    backup node scripts/verificar-pre-salida.mjs "$@"
+}
+
+cmd_restaurar() {
+  requerir_root restaurar
+  entrar_a_raiz
+  imagenes_listas || fallar 'faltan las imágenes; corre sudo ruizos compilar.'
+  local archivo=${1:-} respaldos usb_montado=no
+  respaldos=$(dir_respaldos)
+  # Punto de montaje propio: el USB RUIZRESP también dispara la copia automática al conectarse.
+  PUNTO_MONTAJE=/run/ruizos-usb-restaurar
+  if [[ -z $archivo ]]; then
+    local dispositivo
+    dispositivo=$(buscar_usb "$ETIQUETA_USB_RESPALDOS")
+    if [[ -b $dispositivo ]]; then
+      montar_usb "$dispositivo"
+      trap desmontar_usb EXIT
+      usb_montado=si
+      # shellcheck disable=SC2012
+      archivo=$(ls -1 "$PUNTO_MONTAJE"/ruizos-respaldos/respaldo-*.ruizbackup.enc 2>/dev/null | tail -n 1 || true)
+      [[ -n $archivo ]] && bien "Paquete más reciente del USB $ETIQUETA_USB_RESPALDOS: $(basename "$archivo")"
+    fi
+    if [[ -z $archivo ]]; then
+      archivo=$(ultimo_paquete)
+      [[ -n $archivo ]] && bien "Paquete más reciente de este servidor: $(basename "$archivo")"
+    fi
+  fi
+  [[ -f $archivo ]] ||
+    fallar 'no encontré un paquete .ruizbackup.enc. Conecta el USB RUIZRESP o indica la ruta: sudo ruizos restaurar /ruta/respaldo-....ruizbackup.enc'
+  local nombre carpeta bd
+  nombre=$(basename "$archivo")
+  [[ $nombre == respaldo-*.ruizbackup.enc ]] || fallar "el archivo no parece un paquete de RuizOS: $nombre"
+  carpeta=${nombre%.ruizbackup.enc}
+  bd=$(valor_env POSTGRES_DB)
+  bd=${bd:-ruiz}
+
+  paso "Restaurar $carpeta"
+  aviso 'Esto REEMPLAZA la base de datos y los documentos actuales por los del respaldo.'
+  aviso 'Antes se guarda una copia del estado actual en la carpeta de respaldos (pre-restore).'
+  aviso 'Necesita las llaves con las que se hizo el respaldo (.env.produccion de ese servidor).'
+  local respuesta
+  read -r -p '    Escribe RESTAURAR para continuar: ' respuesta || true
+  [[ $respuesta == RESTAURAR ]] || fallar 'cancelado; no se cambió nada.'
+
+  if [[ ! -d $respaldos/$carpeta ]]; then
+    if [[ ! -f $respaldos/$nombre ]]; then
+      install -m 600 -o 1000 -g 1000 "$archivo" "$respaldos/$nombre"
+      [[ -f $archivo.sha256 ]] && install -m 600 -o 1000 -g 1000 "$archivo.sha256" "$respaldos/$nombre.sha256"
+    fi
+    paso 'Descifrando y verificando el paquete'
+    dc --profile ops run --rm backup node scripts/respaldo-sistema.mjs --importar --archivo ".backups/$nombre" ||
+      fallar 'no se pudo descifrar o verificar el paquete (¿son las llaves de ese respaldo?). No se cambió nada.'
+  fi
+  if [[ $usb_montado == si ]]; then
+    desmontar_usb
+    trap - EXIT
+  fi
+
+  paso 'Deteniendo admin, portal y tareas programadas'
+  dc stop admin portal cron
+  paso 'Restaurando la base de datos y los documentos'
+  local codigo=0
+  dc --profile ops run --rm backup node scripts/respaldo-sistema.mjs --restaurar --dir ".backups/$carpeta" \
+    --confirmar-restauracion --confirmar-bd "$bd" --confirmar-produccion || codigo=$?
+  paso 'Arrancando de nuevo'
+  dc up -d --remove-orphans
+  cmd_esperar
+  ((codigo == 0)) ||
+    fallar 'la restauración falló (mira el mensaje de arriba). La base anterior sigue en uso: se restaura en una base temporal y solo se cambia al final.'
+  bien "Restauración completa: el sistema ya trabaja con los datos de $carpeta."
+}
+
+cmd_editar_config() {
+  requerir_root editar-config
+  entrar_a_raiz
+  "${EDITOR:-nano}" "$ARCHIVO_ENV"
+  chmod 600 "$ARCHIVO_ENV"
+  if confirmar '¿Aplicar los cambios ahora? (reinicia admin, portal y tareas; unos segundos sin servicio)'; then
+    dc up -d --remove-orphans
+    cmd_esperar
+  else
+    bien 'Sin aplicar. Cuando quieras: sudo ruizos reiniciar'
+  fi
+}
+
+# Instala (o actualiza) este comando, la unidad systemd y la copia automática al USB. Se escribe con
+# un archivo temporal y mv para no pisar el script mientras bash lo está leyendo.
+cmd_instalar_componentes() {
+  requerir_root _instalar-componentes
+  local origen="$RUIZOS_DIR/deploy/ubuntu"
+  install -m 755 "$origen/ruizos" /usr/local/bin/.ruizos.nuevo
+  mv -f /usr/local/bin/.ruizos.nuevo /usr/local/bin/ruizos
+  install -m 644 "$origen/ruizos.service" /etc/systemd/system/ruizos.service
+  install -m 644 "$origen/ruizos-copia-usb@.service" /etc/systemd/system/ruizos-copia-usb@.service
+  install -m 644 "$origen/99-ruizos-respaldo-usb.rules" /etc/udev/rules.d/99-ruizos-respaldo-usb.rules
+  systemctl daemon-reload
+  udevadm control --reload
+}
+
+cmd_actualizar() {
+  requerir_root actualizar
+  entrar_a_raiz
+  local antes despues
+  antes=$(git_repo rev-parse HEAD)
+  cmd_respaldar
+  paso 'Descargando la versión nueva'
+  git_repo pull --ff-only || fallar 'no se pudo descargar la versión nueva (git pull).'
+  despues=$(git_repo rev-parse HEAD)
+  if [[ $antes == "$despues" ]] && imagenes_listas; then
+    bien 'Ya tenías la versión más reciente.'
+    return 0
+  fi
+  cmd_instalar_componentes
+  cmd_compilar
+  paso 'Aplicando la versión nueva'
+  dc up -d --remove-orphans
+  # Caddy monta deploy/Caddyfile como archivo: si cambió, hay que reiniciarlo para que lea el nuevo.
+  if ! git_repo diff --quiet "$antes" "$despues" -- deploy/Caddyfile; then
+    dc restart caddy
+  fi
+  cmd_esperar
+  bien "Actualizado a $(git_repo rev-parse --short HEAD)."
+}
+
+cmd_registros() {
+  requerir_root registros
+  entrar_a_raiz
+  dc logs -f --tail "${LINEAS:-200}" "$@"
+}
+
+cmd_servicio() {
+  requerir_root "$1"
+  systemctl "$2" ruizos
+  [[ $2 == stop ]] || cmd_esperar
+}
+
+# Los usa la unidad systemd ruizos.service.
+cmd_servicio_arrancar() {
+  entrar_a_raiz
+  dc up -d --remove-orphans
+}
+
+cmd_servicio_parar() {
+  entrar_a_raiz
+  dc stop
+}
+
+cmd_ayuda() {
+  cat <<'AYUDA'
+Uso: sudo ruizos <comando>
+
+  estado                    servicios, salud, certificados HTTPS, último respaldo y disco
+  registros [servicio]      registro en vivo (admin, portal, cron, caddy, db); Ctrl+C para salir
+  iniciar | detener | reiniciar
+                            arranca, apaga (los datos se conservan) o reinicia RuizOS
+  respaldar                 respaldo verificado ahora mismo, más su paquete cifrado
+  copiar-usb [dispositivo]  copia los paquetes cifrados al USB con etiqueta RUIZRESP (al conectarlo
+                            se hace solo)
+  copiar-respaldos-a <carpeta>
+                            igual, a cualquier carpeta montada (otro disco, un NAS)
+  copiar-llaves             copia .env.produccion al USB con etiqueta RUIZLLAVES (guárdalo aparte)
+  restaurar [paquete]       reemplaza los datos por un respaldo: el más reciente del USB RUIZRESP
+                            conectado, el de este servidor o el archivo .ruizbackup.enc indicado
+  editar-config             abre .env.produccion (Quentli, correo, redes del panel) y aplica cambios
+  actualizar                respalda, descarga la versión nueva de git, compila y aplica
+  compilar                  vuelve a compilar las imágenes con la versión actual
+  crear-admin               crea el primer administrador si todavía no hay ninguno
+  verificar [--estricto]    revisión de producción (llaves, HTTPS, Quentli, correo, respaldos)
+  ayuda                     esta ayuda
+AYUDA
+}
+
+comando=${1:-ayuda}
+[[ $# -gt 0 ]] && shift
+case $comando in
+  estado) cmd_estado ;;
+  registros | logs) cmd_registros "$@" ;;
+  iniciar) cmd_servicio iniciar start ;;
+  detener) cmd_servicio detener stop ;;
+  reiniciar) cmd_servicio reiniciar restart ;;
+  respaldar) cmd_respaldar ;;
+  copiar-usb) cmd_copiar_usb "$@" ;;
+  copiar-respaldos-a) cmd_copiar_respaldos_a "$@" ;;
+  copiar-llaves) cmd_copiar_llaves ;;
+  restaurar) cmd_restaurar "$@" ;;
+  editar-config) cmd_editar_config ;;
+  actualizar) cmd_actualizar ;;
+  compilar) cmd_compilar ;;
+  crear-admin) cmd_crear_admin ;;
+  esperar) requerir_root esperar && cmd_esperar "$@" ;;
+  verificar) cmd_verificar "$@" ;;
+  _instalar-componentes) cmd_instalar_componentes ;;
+  _servicio-arrancar) cmd_servicio_arrancar ;;
+  _servicio-parar) cmd_servicio_parar ;;
+  ayuda | -h | --help | --ayuda) cmd_ayuda ;;
+  *)
+    printf 'Comando desconocido: %s\n\n' "$comando" >&2
+    cmd_ayuda >&2
+    exit 1
+    ;;
+esac

@@ -1,0 +1,18 @@
+# RuizOS como servicio del sistema: arranca solo al prender el servidor y aparece en
+# Cockpit → Servicios (iniciar, detener, reiniciar, registro). Lo instala deploy/ubuntu/instalar.sh.
+[Unit]
+Description=RuizOS (portal de clientes, panel interno, tareas programadas y HTTPS)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ruizos _servicio-arrancar
+ExecStop=/usr/local/bin/ruizos _servicio-parar
+TimeoutStartSec=30min
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target

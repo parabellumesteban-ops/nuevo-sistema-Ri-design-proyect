@@ -259,6 +259,8 @@ services:
     environment:
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.localhost}
       PORTAL_DOMAIN: ${PORTAL_DOMAIN:-portal.localhost}
+      # Redes desde las que se puede abrir el panel interno (ver deploy/Caddyfile). Por omisión, todas.
+      ADMIN_REDES_PERMITIDAS: "${ADMIN_REDES_PERMITIDAS:-0.0.0.0/0 ::/0}"
     depends_on:
       admin:
         condition: service_healthy

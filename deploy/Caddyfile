@@ -37,9 +37,12 @@
 	@cron path /api/cron/*
 	respond @cron 403
 
-	# Opcional recomendado si el personal se conecta por VPN (Tailscale / WireGuard) o IP fija de oficina:
-	# @bloqueado not remote_ip 100.64.0.0/10 10.0.0.0/8 192.168.0.0/16 127.0.0.1/8 ::1
-	# respond @bloqueado 403
+	# Panel interno solo desde las redes de ADMIN_REDES_PERMITIDAS (separadas por espacio), por ejemplo
+	# la red de la oficina y la de la VPN: "192.168.1.0/24 100.64.0.0/10". Sin definir, docker-compose.prod.yml
+	# manda "0.0.0.0/0 ::/0" (todas). No uses `private_ranges`: incluye las redes internas de Docker, por
+	# donde llegan las conexiones IPv6 reenviadas, y dejaría pasar a cualquiera.
+	@fuera_de_redes_permitidas not remote_ip {$ADMIN_REDES_PERMITIDAS:0.0.0.0/0 ::/0}
+	respond @fuera_de_redes_permitidas 403
 
 	reverse_proxy admin:3000 {
 		lb_policy least_conn

@@ -1,0 +1,11 @@
+# Copia los respaldos cifrados de RuizOS al USB que acaba de conectarse (%I = sdb1, por ejemplo).
+# La dispara 99-ruizos-respaldo-usb.rules; el resultado queda en Cockpit → Registros y en el
+# archivo ULTIMA-COPIA-RUIZOS.txt del propio USB.
+[Unit]
+Description=RuizOS: copia de respaldos al USB %I
+After=ruizos.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ruizos copiar-usb /dev/%I
+TimeoutStartSec=2h

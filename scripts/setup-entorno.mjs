@@ -6,7 +6,10 @@
  * el entorno en una computadora o servidor nuevo:
  *   - `--solo-env`: genera o repara `.env` con llaves criptográficas aleatorias y crea `.storage`/`.backups`.
  *   - `--regenerar-env`: respalda `.env` anterior en `.env.bak-<marca>` y regenera un `.env` limpio desde `.env.example`.
- *   - `--sin-seed`: además levanta PostgreSQL y corre migraciones, sin ejecutar `pnpm db:seed` (para servidor limpio).
+ *   - `--sin-seed`: modo servidor limpio. Además de las llaves, deja `NODE_ENV=production`, las URLs de
+ *     PostgreSQL apuntando al servicio `db` de `docker-compose.prod.yml` con las contraseñas generadas y las
+ *     variables de MinIO que ese archivo exige. No levanta la base ni corre migraciones ni `pnpm db:seed`:
+ *     eso lo hace `docker compose -f docker-compose.prod.yml up`.
  *   - Sin banderas (`pnpm setup`): `.env` + directorios + `pnpm db:up` + `pnpm db:migrate` + `pnpm db:seed` (solo no-producción).
  */
 
@@ -97,7 +100,19 @@ function ejecutarPnpm(args) {
   })
 }
 
-async function prepararEnv({ regenerar }) {
+const CONEXION_DESARROLLO = 'postgres://ruiz:ruiz@127.0.0.1:5433/ruiz'
+
+/** URL vacía, la de desarrollo de .env.example o una hacia el servicio `db` de Docker. */
+function esConexionGestionada(url) {
+  if (!url || url === CONEXION_DESARROLLO) return true
+  try {
+    return new globalThis.URL(url).hostname === 'db'
+  } catch {
+    return false
+  }
+}
+
+async function prepararEnv({ regenerar, modoServidor }) {
   if (!existsSync(RUTA_ENV_EJEMPLO)) {
     throw new Error('No se encontró .env.example en la raíz del proyecto.')
   }
@@ -181,6 +196,41 @@ async function prepararEnv({ regenerar }) {
     llavesActualizadas.push('BACKUP_EXPORT_PASSPHRASE')
   }
 
+  if (modoServidor || actual.get('NODE_ENV') === 'production') {
+    if (actual.get('NODE_ENV') !== 'production') {
+      contenido = upsertVariableEnv(contenido, 'NODE_ENV', 'production')
+      llavesActualizadas.push('NODE_ENV')
+    }
+
+    // docker-compose.prod.yml exige estas dos variables aunque el perfil `minio` esté apagado.
+    if (!actual.get('MINIO_ROOT_USER')) {
+      contenido = upsertVariableEnv(contenido, 'MINIO_ROOT_USER', `ruiz-${randomBytes(6).toString('hex')}`)
+      llavesActualizadas.push('MINIO_ROOT_USER')
+    }
+    if (regenerar || (actual.get('MINIO_ROOT_PASSWORD') ?? '').length < 16) {
+      contenido = upsertVariableEnv(contenido, 'MINIO_ROOT_PASSWORD', randomBytes(24).toString('base64url'))
+      llavesActualizadas.push('MINIO_ROOT_PASSWORD')
+    }
+
+    // Conexiones con las contraseñas de arriba y el host `db` de docker-compose.prod.yml. Solo se
+    // escriben si faltan, si siguen con el valor de desarrollo de .env.example o si ya apuntan a `db`;
+    // una URL hacia otro PostgreSQL (gestionado o en otro host) se respeta.
+    const generado = parsearEnv(contenido)
+    const usuarioPg = generado.get('POSTGRES_USER') || 'ruiz'
+    const basePg = generado.get('POSTGRES_DB') || 'ruiz'
+    const conexiones = [
+      ['DATABASE_URL_MIGRACIONES', `postgres://${usuarioPg}:${generado.get('POSTGRES_PASSWORD')}@db:5432/${basePg}`],
+      ['DATABASE_URL', `postgres://ruiz_app:${generado.get('APP_DB_PASSWORD')}@db:5432/${basePg}`],
+    ]
+    for (const [clave, valor] of conexiones) {
+      const previa = actual.get(clave)
+      if (previa !== valor && esConexionGestionada(previa)) {
+        contenido = upsertVariableEnv(contenido, clave, valor)
+        llavesActualizadas.push(clave)
+      }
+    }
+  }
+
   if (llavesActualizadas.length > 0 || envCreado) {
     await writeFile(RUTA_ENV, contenido, 'utf8')
   }
@@ -212,7 +262,7 @@ async function main() {
   const regenerar = args.has('--regenerar-env')
   const sinSeed = args.has('--sin-seed')
 
-  const resultadoEnv = await prepararEnv({ regenerar })
+  const resultadoEnv = await prepararEnv({ regenerar, modoServidor: sinSeed || process.env.NODE_ENV === 'production' })
   const dirStorage = path.resolve(RAIZ, resultadoEnv.envFinal.get('STORAGE_LOCAL_DIR') ?? '.storage')
   const dirBackups = path.resolve(RAIZ, resultadoEnv.envFinal.get('BACKUP_DIR') ?? '.backups')
   await mkdir(dirStorage, { recursive: true })
