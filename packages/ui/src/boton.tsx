@@ -11,17 +11,17 @@ import type { ComponentProps } from 'react'
 import { cn } from './cn'
 
 const estilos = cva(
-  'boton-animado inline-flex cursor-pointer items-center justify-center gap-2 rounded-none font-semibold tracking-wide focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-marca disabled:pointer-events-none disabled:opacity-60',
+  'boton-animado inline-flex cursor-pointer items-center justify-center gap-2 rounded-pastilla font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-marca disabled:pointer-events-none disabled:opacity-60',
   {
     variants: {
       variante: {
-        // Dorado corona con texto carbón (contraste AA); al pasar el cursor, dorado oscuro con texto blanco.
-        primario: 'bg-acento font-semibold text-oscuro shadow-xs hover:bg-marca-fuerte hover:text-sobre-marca hover:shadow-sm',
-        secundario: 'border border-texto/25 bg-superficie text-texto hover:border-texto hover:bg-superficie-tenue',
+        // Dorado oficial con texto verde profundo (contraste 10:1). El hover eleva, no cambia de color.
+        primario: 'bg-acento text-texto shadow-xs hover:shadow-[0_8px_22px_-10px_rgba(252,182,64,0.85)]',
+        secundario: 'border border-borde-fuerte bg-superficie text-texto hover:border-oscuro hover:bg-superficie-tenue',
         peligro: 'border border-peligro/40 bg-superficie text-peligro hover:bg-peligro-fondo',
-        texto: 'text-editorial underline-offset-4 hover:text-marca-fuerte hover:underline',
+        texto: 'text-oscuro underline-offset-4 hover:underline',
       },
-      tamano: { normal: 'h-10 px-5 text-sm', chico: 'h-8 px-3.5 text-xs sm:text-sm' },
+      tamano: { normal: 'h-11 px-6 text-sm', chico: 'h-9 px-4 text-xs sm:text-sm' },
     },
     defaultVariants: { variante: 'primario', tamano: 'normal' },
   },

@@ -1,7 +1,7 @@
-import { IconoFlecha, IsotipoRuiz, LogotipoRuiz } from '@ruiz/ui'
+import { IsotipoRuiz } from '@ruiz/ui'
 import Link from 'next/link'
 import { actorCliente } from '@/servidor/auth'
-import { CabeceraPortalCliente, type EnlaceNavPortal, EnlacePerfilPortal, NavPortal } from './nav-portal'
+import { BotonAccesoPortal, CabeceraPortalCliente, type EnlaceNavPortal, EnlacePerfilPortal, NavPortal } from './nav-portal'
 import { BotonSalir } from './salir'
 
 function inicialesDe(nombre: string): string {
@@ -22,9 +22,7 @@ export async function EncabezadoPortal() {
       { href: '/desarrollos', etiqueta: 'Desarrollos' },
       { href: '/home', etiqueta: 'Resumen' },
       { href: '/mis-lotes', etiqueta: 'Mis lotes' },
-      { href: '/mis-lotes#mis-contratos', etiqueta: 'Mis contratos' },
       { href: '/mis-pagos', etiqueta: 'Mis pagos' },
-      { href: '/privacidad', etiqueta: 'Privacidad' },
       { href: '/soporte', etiqueta: 'Soporte' },
     ]
     : [
@@ -38,38 +36,37 @@ export async function EncabezadoPortal() {
   const enlacesMovil: EnlaceNavPortal[] = autenticado
     ? [
       { href: '/', etiqueta: 'Inicio' },
-      ...enlaces,
+      { href: '/desarrollos', etiqueta: 'Desarrollos' },
+      { href: '/home', etiqueta: 'Resumen' },
+      { href: '/mis-lotes', etiqueta: 'Mis lotes' },
+      { href: '/mis-lotes#mis-contratos', etiqueta: 'Mis contratos' },
+      { href: '/mis-pagos', etiqueta: 'Mis pagos' },
+      { href: '/privacidad', etiqueta: 'Privacidad' },
+      { href: '/soporte', etiqueta: 'Soporte' },
       { href: '/mi-perfil', etiqueta: 'Mi perfil y documentos' },
     ]
     : enlaces
 
   return (
     <CabeceraPortalCliente>
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6">
-        <Link href="/" aria-label="Ruiz Inmobiliaria, ir al inicio" className="shrink-0 transition-opacity hover:opacity-85">
-          {/* En celular solo el monograma: con el nombre completo el botón de sesión se salía de la pantalla. */}
-          <IsotipoRuiz claro className="sm:hidden" />
-          <LogotipoRuiz subtitulo="Patrimonio inmobiliario" claro className="hidden sm:inline-flex" />
+      <div className="mx-auto flex h-[4.5rem] max-w-7xl items-center gap-3 px-4 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-8 lg:px-8">
+        <Link href="/" aria-label="Ruiz Inmobiliaria, ir al inicio" className="boton-animado shrink-0 justify-self-start rounded-control">
+          {/* Solo el monograma, 10% más grande que el isotipo base (h-11 → 48.4px). */}
+          <IsotipoRuiz claro className="h-[3.025rem]" />
         </Link>
 
-        <div className="flex items-center gap-3 lg:min-w-0 lg:flex-1 lg:justify-center">
+        <div className="order-last flex items-center lg:order-none lg:justify-self-center">
           <NavPortal enlaces={enlaces} enlacesMovil={enlacesMovil} />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 text-sm">
+        <div className="ml-auto flex shrink-0 items-center gap-2 text-sm lg:ml-0 lg:justify-self-end">
           {autenticado ? (
             <>
               <EnlacePerfilPortal nombre={sesion.nombre} iniciales={inicialesDe(sesion.nombre)} />
               <BotonSalir />
             </>
           ) : (
-            <Link
-              href="/login"
-              className="boton-animado inline-flex items-center gap-1.5 rounded-control bg-acento px-4 py-2 text-xs font-semibold tracking-wide text-oscuro hover:bg-sobre-marca"
-            >
-              <span>Iniciar sesión</span>
-              <IconoFlecha className="hidden size-3.5 sm:block" />
-            </Link>
+            <BotonAccesoPortal />
           )}
         </div>
       </div>

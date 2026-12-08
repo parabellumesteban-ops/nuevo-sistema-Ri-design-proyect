@@ -64,7 +64,7 @@ export function SelloSeguridad({ texto = 'Operación cifrada y auditable', class
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-xs border border-acento/60 bg-marca-suave px-2.5 py-1 text-xs font-medium text-oscuro',
+        'inline-flex items-center gap-1.5 rounded-pastilla border border-naturaleza/50 bg-naturaleza-suave px-2.5 py-1 text-xs font-medium text-botanico',
         className,
       )}
     >

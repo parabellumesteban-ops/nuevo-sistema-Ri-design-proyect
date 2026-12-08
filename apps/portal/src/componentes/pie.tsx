@@ -1,5 +1,5 @@
 import type { ConfiguracionPublica } from '@ruiz/operaciones'
-import { IconoSoporte, LogoEnmarcadoRuiz } from '@ruiz/ui'
+import { IconoFlecha, IconoSoporte, IconoUbicacion, LogoEnmarcadoRuiz } from '@ruiz/ui'
 import Link from 'next/link'
 
 // Afiliaciones mostradas en la página institucional (ruizinmobiliaria.com). Copias locales y
@@ -17,6 +17,19 @@ function enlaceTelefono(telefono: string): string {
   return `tel:${digitos.length === 10 ? `+52${digitos}` : digitos}`
 }
 
+const EXPLORA = [
+  { href: '/desarrollos', etiqueta: 'Desarrollos' },
+  { href: '/financiamiento', etiqueta: 'Financiamiento' },
+  { href: '/noticias', etiqueta: 'Noticias' },
+] as const
+
+const CLIENTES = [
+  { href: '/login', etiqueta: 'Portal de clientes' },
+  { href: '/mis-pagos', etiqueta: 'Mis pagos' },
+  { href: '/mis-lotes', etiqueta: 'Mis lotes y contratos' },
+  { href: '/soporte', etiqueta: 'Atención al cliente' },
+] as const
+
 export function PiePortal({ config }: { config?: ConfiguracionPublica }) {
   const domicilio = config?.contacto.domicilio ?? 'Calle Paseo Loma Norte #7806, Col. Loma Dorada, Tonalá, Jalisco.'
   const telefono = config?.contacto.telefonoPrincipal ?? '33 3502 1654'
@@ -26,99 +39,122 @@ export function PiePortal({ config }: { config?: ConfiguracionPublica }) {
 
   return (
     <>
-      <footer className="bg-oscuro text-sobre-marca">
-        <div className="mx-auto grid max-w-7xl gap-12 px-6 py-14 md:grid-cols-3 md:gap-8 md:px-10 lg:py-20">
-          {/* Columna 1: domicilio, teléfono y nota legal, como en la página institucional */}
-          <div className="grid content-start gap-5">
-            <address className="text-xl leading-snug font-normal not-italic lg:text-2xl">{domicilio}</address>
-            <a
-              href={enlaceTelefono(telefono)}
-              className="cifra w-fit text-2xl font-normal transition-opacity hover:opacity-80 lg:text-3xl"
-            >
-              {telefono}
-            </a>
-            <p className="max-w-sm text-sm leading-relaxed text-sobre-marca/85">
-              Aplican restricciones. Sujeto a disponibilidad. La información puede cambiar sin previo aviso. Las imágenes
-              mostradas son ilustrativas.
+      <footer className="relative isolate overflow-hidden bg-profundo text-sobre-marca">
+        <div aria-hidden="true" className="textura-topografica-clara pointer-events-none absolute inset-0 -z-10" />
+
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          {/* Cierre de marca */}
+          <div className="grid gap-8 border-b border-sobre-marca/12 py-14 md:grid-cols-[1.4fr_1fr] md:items-end lg:py-20">
+            <p className="titulo-display max-w-2xl text-3xl text-sobre-marca sm:text-4xl lg:text-5xl">
+              El valor de la tierra. <span className="text-acento">La visión del futuro.</span>
             </p>
+            <div className="grid gap-4 md:justify-items-end">
+              <p className="texto-cuerpo max-w-sm text-sm text-sobre-marca/75 md:text-right">
+                Te acompañamos desde la primera visita hasta la entrega de tu lote.
+              </p>
+              <Link href="/soporte" className="boton-primario h-12 w-fit px-6 text-sm">
+                <span>Agenda una asesoría</span>
+                <IconoFlecha className="flecha-cta size-4" />
+              </Link>
+            </div>
           </div>
 
-          {/* Columna 2: logotipo enmarcado, redes y exploración */}
-          <div className="grid content-start justify-items-center gap-6 text-center">
-            <Link href="/" aria-label={`${nombreComercial}, ir al inicio`} className="transition-opacity hover:opacity-85">
-              <LogoEnmarcadoRuiz claro className="h-32 lg:h-40" />
-            </Link>
-            {redes.length > 0 ? (
-              <nav aria-label="Redes sociales" className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm">
-                {redes.map((r) => (
-                  <a
-                    key={r.url}
-                    href={r.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium underline-offset-4 transition-colors hover:text-acento hover:underline"
-                  >
-                    {r.nombre}
-                  </a>
-                ))}
-              </nav>
-            ) : null}
-            <nav aria-label="Navegación pie de página" className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-sobre-marca/90">
-              <Link href="/desarrollos" className="transition-colors hover:text-acento">
-                Desarrollos
+          {/* Directorio */}
+          <div className="grid gap-12 py-14 sm:grid-cols-2 lg:grid-cols-[1.3fr_0.8fr_0.9fr_1fr] lg:gap-10">
+            <div className="grid content-start gap-6">
+              <Link href="/" aria-label={`${nombreComercial}, ir al inicio`} className="boton-animado w-fit rounded-control">
+                <LogoEnmarcadoRuiz claro className="h-28" />
               </Link>
-              <Link href="/nosotros" className="transition-colors hover:text-acento">
+              <address className="grid gap-3 text-sm not-italic">
+                <span className="flex items-start gap-2.5 text-sobre-marca/80">
+                  <IconoUbicacion className="mt-0.5 size-4 shrink-0 text-acento" />
+                  <span className="texto-cuerpo max-w-xs">{domicilio}</span>
+                </span>
+                <a href={enlaceTelefono(telefono)} className="cifra w-fit text-xl font-semibold text-sobre-marca hover:text-acento">
+                  {telefono}
+                </a>
+              </address>
+            </div>
+
+            <nav aria-label="Explora" className="grid content-start gap-3 text-sm">
+              <p className="font-semibold text-sobre-marca">Explora</p>
+              {EXPLORA.map((e) => (
+                <Link key={e.href} href={e.href} className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
+                  {e.etiqueta}
+                </Link>
+              ))}
+              <Link href="/nosotros" className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
                 Conoce {nombreComercial}
               </Link>
-              <Link href="/financiamiento" className="transition-colors hover:text-acento">
-                Financiamiento
-              </Link>
-              <Link href="/noticias" className="transition-colors hover:text-acento">
-                Noticias
-              </Link>
-              <Link href="/login" className="transition-colors hover:text-acento">
-                Portal de clientes
-              </Link>
             </nav>
+
+            <nav aria-label="Clientes" className="grid content-start gap-3 text-sm">
+              <p className="font-semibold text-sobre-marca">Clientes</p>
+              {CLIENTES.map((e) => (
+                <Link key={e.href} href={e.href} className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
+                  {e.etiqueta}
+                </Link>
+              ))}
+            </nav>
+
+            <div className="grid content-start gap-3 text-sm">
+              <p className="font-semibold text-sobre-marca">Privacidad</p>
+              <Link href="/aviso-de-privacidad" className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
+                Aviso de privacidad
+              </Link>
+              <a href="/aviso-de-privacidad/pdf" className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
+                Aviso en PDF
+              </a>
+              <Link href="/privacidad" className="w-fit text-sobre-marca/75 hover:text-sobre-marca">
+                Derechos ARCO
+              </Link>
+              {redes.length > 0 ? (
+                <>
+                  <p className="mt-4 font-semibold text-sobre-marca">Síguenos</p>
+                  <nav aria-label="Redes sociales" className="flex flex-wrap gap-x-4 gap-y-2">
+                    {redes.map((r) => (
+                      <a
+                        key={r.url}
+                        href={r.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sobre-marca/75 hover:text-sobre-marca"
+                      >
+                        {r.nombre}
+                      </a>
+                    ))}
+                  </nav>
+                </>
+              ) : null}
+            </div>
           </div>
 
-          {/* Columna 3: afiliaciones y vínculos legales */}
-          <div className="grid content-start gap-6 md:justify-items-end">
-            <ul aria-label="Afiliaciones" className="grid w-full max-w-xs grid-cols-2 gap-3">
-              {AFILIACIONES.map((a) => (
-                <li key={a.src} className="flex h-16 items-center justify-center rounded-control bg-sobre-marca px-3 py-2">
-                  <img src={a.src} alt={a.alt} width={a.ancho} height={a.alto} loading="lazy" className="max-h-full w-auto object-contain" />
-                </li>
-              ))}
-            </ul>
-            <div className="grid w-full max-w-xs gap-3 text-sm leading-relaxed">
-              <Link href="/soporte" className="w-fit font-medium transition-colors hover:text-acento">
-                Atención al cliente RI.
-              </Link>
-              <p className="text-sobre-marca/85">
-                © {new Date().getFullYear()} {nombreComercial} · {razonSocial}. Todos los derechos reservados.
-              </p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <Link href="/aviso-de-privacidad" className="underline underline-offset-2 transition-colors hover:text-acento">
-                  Aviso de privacidad
-                </Link>
-                <Link href="/privacidad" className="underline underline-offset-2 transition-colors hover:text-acento">
-                  Derechos ARCO
-                </Link>
-                <a href="/aviso-de-privacidad/pdf" className="underline underline-offset-2 transition-colors hover:text-acento">
-                  Aviso en PDF
-                </a>
-              </div>
-            </div>
+          {/* Afiliaciones */}
+          <ul aria-label="Afiliaciones" className="grid grid-cols-2 gap-3 border-t border-sobre-marca/12 py-10 sm:grid-cols-4">
+            {AFILIACIONES.map((a) => (
+              <li key={a.src} className="flex h-16 items-center justify-center rounded-control bg-sobre-marca/95 px-4 py-2">
+                <img src={a.src} alt={a.alt} width={a.ancho} height={a.alto} loading="lazy" className="max-h-full w-auto object-contain" />
+              </li>
+            ))}
+          </ul>
+
+          <div className="grid gap-2 border-t border-sobre-marca/12 pt-6 pb-24 text-xs md:pb-8 md:pr-20 text-sobre-marca/65 md:grid-cols-2">
+            <p>
+              © {new Date().getFullYear()} {nombreComercial}. {razonSocial}. Todos los derechos reservados.
+            </p>
+            <p className="md:text-right">
+              Aplican restricciones y sujeto a disponibilidad. Las imágenes son ilustrativas; la información vigente de cada lote está en
+              su plano.
+            </p>
           </div>
         </div>
       </footer>
 
       <Link
         href="/soporte"
-        aria-label="Atención personalizada y citas"
-        title="Atención personalizada y citas"
-        className="btn-whatsapp-tya fixed right-6 bottom-6 z-30 flex size-13 items-center justify-center shadow-lg"
+        aria-label="Atención personalizada"
+        title="Atención personalizada"
+        className="boton-flotante fixed right-5 bottom-5 z-30 flex size-13 items-center justify-center"
       >
         <IconoSoporte className="size-6" />
       </Link>

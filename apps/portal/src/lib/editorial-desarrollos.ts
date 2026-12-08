@@ -662,8 +662,8 @@ export const NOTICIAS_RUIZ: NoticiaRuiz[] = [
 export const BANNERS_PROMOCIONALES: BannerPromocional[] = [
   {
     id: 'banner-portafolio',
-    eyebrow: 'PORTAFOLIO ACTIVO EN JALISCO',
-    titulo: 'INVERSIÓN EN TIERRA CON DISPONIBILIDAD EN VIVO',
+    eyebrow: 'Portafolio activo en Jalisco',
+    titulo: 'Inversión en tierra con disponibilidad en vivo',
     subtitulo: 'Explora los cuatro desarrollos en catálogo, recorre sus mapas CAD y compara superficies al instante.',
     ctaTexto: 'Ver catálogo completo',
     ctaHref: '/desarrollos',
@@ -671,8 +671,8 @@ export const BANNERS_PROMOCIONALES: BannerPromocional[] = [
   },
   {
     id: 'banner-financiamiento',
-    eyebrow: 'PLANES DIRECTOS 0% INTERÉS',
-    titulo: 'CALCULA TU MENSUALIDAD SIN LETRAS CHIQUITAS',
+    eyebrow: 'Planes directos 0% interés',
+    titulo: 'Calcula tu mensualidad sin letras chiquitas',
     subtitulo: 'Simula enganche, plazo de 12 a 72 meses y proyección de amortización exacta antes de apartar.',
     ctaTexto: 'Abrir simulador',
     ctaHref: '/financiamiento',
@@ -680,8 +680,8 @@ export const BANNERS_PROMOCIONALES: BannerPromocional[] = [
   },
   {
     id: 'banner-barranca',
-    eyebrow: 'NATURALEZA Y PLUSVALÍA',
-    titulo: 'FRACCIONAMIENTOS DISEÑADOS PARA PERDURAR',
+    eyebrow: 'Naturaleza y plusvalía',
+    titulo: 'Fraccionamientos diseñados para perdurar',
     subtitulo: 'Áreas verdes vivas, casa club, terrazas rooftop y urbanización con certeza jurídica integral.',
     ctaTexto: 'Conoce Ruiz Inmobiliaria',
     ctaHref: '/nosotros',
@@ -689,8 +689,8 @@ export const BANNERS_PROMOCIONALES: BannerPromocional[] = [
   },
   {
     id: 'banner-asesoria',
-    eyebrow: 'ATENCIÓN PRESENCIAL EN LOMA DORADA',
-    titulo: 'AGENDA UN RECORRIDO GUIADO EN SITIO',
+    eyebrow: 'Atención presencial en Loma Dorada',
+    titulo: 'Agenda un recorrido guiado en sitio',
     subtitulo: 'Nuestro equipo te acompaña en Tonalá, Tlajomulco e Ixtlahuacán del Río para conocer cada terreno.',
     ctaTexto: 'Agendar cita ahora',
     ctaHref: '/soporte',

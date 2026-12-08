@@ -78,7 +78,7 @@ export default async function PaginaSoporte({
       <div className="grid gap-8 lg:grid-cols-[0.95fr_1.05fr] lg:items-start">
         <div className="animar-entrada space-y-5">
           <div className="sombra-tarjeta overflow-hidden rounded-none border border-borde bg-superficie">
-            <img src="/imagenes/casa-club.jpg" alt="Atención patrimonial Ruiz Inmobiliaria" className="aspect-[16/9] w-full object-cover" />
+            <img src="/imagenes/oficina-fachada.webp" alt="Fachada de la oficina de Ruiz Inmobiliaria con el logotipo en dorado" className="aspect-[16/9] w-full object-cover object-[50%_45%]" />
             <div className="grid gap-3 p-5 text-sm">
               <div className="flex items-start gap-2.5 text-texto">
                 <IconoUbicacion className="mt-0.5 size-4 shrink-0 text-botanico" />

@@ -153,7 +153,7 @@ export function FormularioLogin({ demo }: { demo?: CredencialesDemo }) {
               type="button"
               onClick={() => setMostrarPassword((v) => !v)}
               aria-pressed={mostrarPassword}
-              className="absolute right-2 rounded-xs px-2 py-1 text-[11px] font-semibold tracking-wider text-editorial uppercase hover:bg-fondo"
+              className="absolute right-2 rounded-pastilla px-2.5 py-1 text-xs font-semibold text-oscuro hover:bg-superficie-tenue"
             >
               {mostrarPassword ? 'Ocultar' : 'Mostrar'}
             </button>
@@ -170,10 +170,10 @@ export function FormularioLogin({ demo }: { demo?: CredencialesDemo }) {
       </form>
 
       {demo ? (
-        <div className="border border-borde bg-fondo/70 p-4">
+        <div className="rounded-control border border-dashed border-borde-fuerte bg-superficie-tenue p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] font-bold tracking-widest text-botanico uppercase">Cuenta de demostración lista</p>
+              <p className="text-xs font-semibold text-botanico">Cuenta de demostración</p>
               <p className="mt-1 text-xs text-tenue">
                 Usuario: <code className="font-mono text-texto">{demo.email}</code> · Clave:{' '}
                 <code className="font-mono text-texto">{demo.password}</code>

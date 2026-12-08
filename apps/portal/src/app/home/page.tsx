@@ -11,7 +11,6 @@ import {
   IconoSoporte,
   Insignia,
   SelloSeguridad,
-  Tarjeta,
 } from '@ruiz/ui'
 import Link from 'next/link'
 import { contextoDe, requerirCliente } from '@/servidor/auth'
@@ -30,230 +29,181 @@ const ETIQUETA_VENTA = {
   cancelada: 'Cancelada',
 } as const
 
+const ACCESOS = [
+  { href: '/mis-lotes', icono: IconoContrato, titulo: 'Mis lotes y contratos', detalle: 'Avance por lote y contrato vigente en PDF' },
+  { href: '/mis-pagos', icono: IconoPagos, titulo: 'Mis pagos', detalle: 'Calendario, pago en línea y recibos con folio' },
+  { href: '/mi-perfil', icono: IconoEscudo, titulo: 'Mi perfil', detalle: 'Contacto, beneficiarios, documentos y contraseña' },
+  { href: '/soporte', icono: IconoSoporte, titulo: 'Soporte', detalle: 'Aclaraciones y seguimiento con tu asesor' },
+] as const
+
+function primerNombre(nombre: string): string {
+  return nombre.trim().split(/\s+/)[0] ?? nombre
+}
+
 export default async function PaginaHomePortal() {
   const { actor, nombre } = await requerirCliente()
   const ctx = await contextoDe(actor)
   const aviso = await autoConciliarCobrosPendientesPortal(ctx)
   const resumen = await obtenerResumenPortal(ctx)
+  const alCorriente = resumen.cuotasVencidas === 0
+  const hayExigible = resumen.exigibleHoyCentavos > 0
 
   return (
-    <main className="mx-auto grid max-w-6xl gap-7 px-4 py-10 sm:px-6">
-      <div className="animar-entrada pleca-arquitectonica flex flex-wrap items-center justify-between gap-4 border border-oscuro-suave bg-oscuro p-6 text-sobre-marca sm:p-7">
-        <div>
-          <p className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-acento uppercase">
-            <span className="pulso-anillo size-2 rounded-full bg-acento text-acento" aria-hidden="true" />
-            Resumen patrimonial
-          </p>
-          <h1 className="mt-1.5 text-3xl font-bold tracking-tight uppercase">Hola, {nombre}</h1>
-          <p className="mt-1 text-sm text-sobre-marca/80">Fecha de consulta (México): {resumen.fechaMexico}</p>
-        </div>
-        <SelloSeguridad texto="Portal cifrado y verificado" className="border-sobre-marca/25 bg-oscuro-suave text-sobre-marca" />
-      </div>
-
-      {aviso ? <Alerta tono={aviso.tono}>{aviso.mensaje}</Alerta> : null}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Tarjeta interactiva className="animar-entrada escalon-1">
-          <p className="text-xs font-medium text-tenue uppercase">Lotes vigentes</p>
-          <p className="cifra mt-1.5 text-2xl font-semibold">{resumen.lotesVigentes}</p>
-          <p className="mt-1 text-xs text-tenue">Operaciones activas a tu nombre</p>
-        </Tarjeta>
-        <Tarjeta interactiva className="animar-entrada escalon-2">
-          <p className="text-xs font-medium text-tenue uppercase">Exigible al día de hoy</p>
-          <p className="cifra mt-1.5 text-2xl font-semibold text-marca-fuerte">{formatearMxn(resumen.exigibleHoyCentavos)}</p>
-          <p className="mt-1 text-xs text-tenue">Importe disponible para pago inmediato</p>
-        </Tarjeta>
-        <Tarjeta interactiva className="animar-entrada escalon-3">
-          <p className="text-xs font-medium text-tenue uppercase">Saldo total restante</p>
-          <p className="cifra mt-1.5 text-2xl font-semibold">{formatearMxn(resumen.saldoTotalCentavos)}</p>
-          <p className="mt-1 text-xs text-tenue">Por cubrir hasta liquidación</p>
-        </Tarjeta>
-        <Tarjeta interactiva className="animar-entrada escalon-4">
-          <p className="text-xs font-medium text-tenue uppercase">Cuotas vencidas</p>
-          <div className="mt-2">
-            <Insignia punto tono={resumen.cuotasVencidas > 0 ? 'peligro' : 'exito'}>
-              <span className="cifra text-base font-semibold">{resumen.cuotasVencidas}</span>
-            </Insignia>
+    <main className="superficie-calma min-h-[calc(100dvh-4.5rem)]">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 lg:py-14">
+        <header className="animar-entrada flex flex-wrap items-end justify-between gap-4">
+          <div className="grid gap-1.5">
+            <p className="text-sm text-tenue">Consulta del {resumen.fechaMexico}</p>
+            <h1 className="titulo-display text-3xl text-texto sm:text-4xl">Hola, {primerNombre(nombre)}</h1>
           </div>
-          <p className="mt-2 text-xs text-tenue">{resumen.cuotasVencidas > 0 ? 'Requiere atención' : 'Tu cuenta está al corriente'}</p>
-        </Tarjeta>
-      </div>
+          <SelloSeguridad texto="Sesión cifrada" />
+        </header>
 
-      {resumen.lotes.length > 0 ? (
-        <Tarjeta className="grid gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider text-botanico uppercase">Propiedades a tu nombre</p>
-              <h2 className="text-base font-bold">Avance patrimonial en tiempo real</h2>
+        {aviso ? <Alerta tono={aviso.tono}>{aviso.mensaje}</Alerta> : null}
+
+        {/* La acción principal: lo que corresponde pagar hoy. */}
+        <section aria-label="Tu situación de pagos" className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+          <div className="animar-entrada escalon-1 relative isolate grid content-between gap-8 overflow-hidden rounded-tarjeta bg-oscuro p-7 text-sobre-marca sombra-elevada sm:p-9">
+            <div aria-hidden="true" className="textura-topografica-clara pointer-events-none absolute inset-0 -z-10" />
+            <img src="/marca/corona.svg" alt="" aria-hidden="true" className="pointer-events-none absolute -right-8 -bottom-10 -z-10 h-48 w-auto opacity-[0.08]" />
+            <div className="grid gap-2">
+              <p className="text-sm text-sobre-marca/75">Exigible al día de hoy</p>
+              <p className="cifra titulo-display text-4xl sm:text-5xl">{formatearMxn(resumen.exigibleHoyCentavos)}</p>
+              <p className="text-sm text-sobre-marca/75">
+                {hayExigible ? 'Puedes cubrirlo en línea ahora mismo.' : 'No tienes pagos pendientes por hoy.'}
+              </p>
             </div>
-            <Link href="/mis-lotes" className="text-xs font-semibold text-editorial underline-offset-4 hover:text-marca-fuerte hover:underline">
-              Ver todos los contratos y pagos →
-            </Link>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/mis-pagos" className={hayExigible ? 'boton-primario h-12 px-6 text-sm' : 'boton-claro h-12 px-6 text-sm'}>
+                <span>{hayExigible ? 'Pagar ahora' : 'Ver calendario'}</span>
+                <IconoFlecha className="flecha-cta size-4" />
+              </Link>
+            </div>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {resumen.lotes.map((l) => {
-              const porcentajePagado = l.precioCentavos > 0 ? (l.resumen.capitalCubiertoPrecioCentavos * 100) / l.precioCentavos : 0
-              const contratoLote = resumen.contratos.find((c) => c.ventaId === l.ventaId)
-              return (
-                <div key={l.ventaId} className="tarjeta-interactiva grid gap-3 rounded-control border border-borde bg-superficie-tenue/55 p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-texto">
-                        {l.desarrolloNombre} · Lote {l.loteClave}
-                      </p>
-                      <p className="text-xs text-tenue">
-                        Mz. {l.manzana} · Lote {l.numero} · <span className="cifra">{l.superficieM2} m²</span>
-                        {l.tipoLote ? ` · ${l.tipoLote}` : ''}
-                      </p>
+
+          <dl className="animar-entrada escalon-2 grid gap-px overflow-hidden rounded-tarjeta border border-borde bg-borde">
+            <div className="grid gap-1 bg-superficie p-6">
+              <dt className="text-sm text-tenue">Saldo total restante</dt>
+              <dd className="cifra titulo-seccion text-2xl text-texto">{formatearMxn(resumen.saldoTotalCentavos)}</dd>
+            </div>
+            <div className="grid grid-cols-2 gap-px bg-borde">
+              <div className="grid gap-1 bg-superficie p-6">
+                <dt className="text-sm text-tenue">Lotes vigentes</dt>
+                <dd className="cifra titulo-seccion text-2xl text-texto">{resumen.lotesVigentes}</dd>
+              </div>
+              <div className="grid gap-1.5 bg-superficie p-6">
+                <dt className="text-sm text-tenue">Cuotas vencidas</dt>
+                <dd>
+                  <Insignia tono={alCorriente ? 'exito' : 'peligro'}>
+                    <span className="cifra font-semibold">{resumen.cuotasVencidas}</span>
+                    <span>{alCorriente ? 'Al corriente' : 'Requiere atención'}</span>
+                  </Insignia>
+                </dd>
+              </div>
+            </div>
+          </dl>
+        </section>
+
+        {resumen.lotes.length > 0 ? (
+          <section aria-labelledby="titulo-lotes" className="grid gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <h2 id="titulo-lotes" className="titulo-seccion text-xl text-texto">
+                Tus lotes
+              </h2>
+              <Link href="/mis-lotes" className="inline-flex items-center gap-1.5 text-sm font-semibold text-oscuro">
+                <span className="border-b border-acento pb-0.5">Ver detalle</span>
+                <IconoFlecha className="flecha-cta size-3.5" />
+              </Link>
+            </div>
+            <ul className="grid gap-4 md:grid-cols-2">
+              {resumen.lotes.map((l, i) => {
+                const porcentajePagado = l.precioCentavos > 0 ? (l.resumen.capitalCubiertoPrecioCentavos * 100) / l.precioCentavos : 0
+                const contratoLote = resumen.contratos.find((c) => c.ventaId === l.ventaId)
+                return (
+                  <li
+                    key={l.ventaId}
+                    className={`animar-entrada ${i % 2 === 1 ? 'escalon-1' : ''} grid gap-5 rounded-tarjeta border border-borde bg-superficie p-6 sombra-tarjeta`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="grid gap-1">
+                        <p className="font-semibold text-texto">
+                          {l.desarrolloNombre}, lote {l.loteClave}
+                        </p>
+                        <p className="text-sm text-tenue">
+                          Manzana {l.manzana}, lote {l.numero}, <span className="cifra">{l.superficieM2} m²</span>
+                          {l.tipoLote ? `, ${l.tipoLote}` : ''}
+                        </p>
+                      </div>
+                      <Insignia tono={l.estadoVenta === 'liquidada' || l.estadoVenta === 'activa' ? 'exito' : 'neutro'}>
+                        {ETIQUETA_VENTA[l.estadoVenta]}
+                      </Insignia>
                     </div>
-                    <Insignia tono={l.estadoVenta === 'liquidada' || l.estadoVenta === 'activa' ? 'exito' : 'neutro'} punto>
-                      {ETIQUETA_VENTA[l.estadoVenta]}
-                    </Insignia>
-                  </div>
-                  <BarraProgreso
-                    porcentaje={porcentajePagado}
-                    etiqueta="Capital cubierto"
-                    detalle={`${formatearMxn(l.resumen.capitalCubiertoPrecioCentavos)} de ${formatearMxn(l.precioCentavos)}`}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-borde pt-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Link href="/mis-pagos" className="font-semibold text-editorial underline-offset-4 hover:underline">
-                        Ver cuotas y pagos →
+                    <BarraProgreso
+                      porcentaje={porcentajePagado}
+                      etiqueta="Capital cubierto"
+                      detalle={`${formatearMxn(l.resumen.capitalCubiertoPrecioCentavos)} de ${formatearMxn(l.precioCentavos)}`}
+                    />
+                    <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-borde pt-4 text-sm">
+                      <Link href="/mis-pagos" className="font-semibold text-oscuro underline decoration-acento underline-offset-4">
+                        Cuotas y pagos
                       </Link>
+                      <a href={`/api/estado-cuenta/${l.ventaId}/pdf`} className="text-tenue underline-offset-4 hover:text-texto hover:underline">
+                        Estado de cuenta (PDF)
+                      </a>
                       {contratoLote ? (
-                        <a href={`/api/contratos/${contratoLote.contratoId}/pdf`} className="font-semibold text-botanico underline-offset-4 hover:underline">
-                          Descargar contrato PDF
+                        <a
+                          href={`/api/contratos/${contratoLote.contratoId}/pdf`}
+                          className="text-tenue underline-offset-4 hover:text-texto hover:underline"
+                        >
+                          Contrato (PDF)
                         </a>
                       ) : null}
                     </div>
-                    <a href={`/api/estado-cuenta/${l.ventaId}/pdf`} className="font-semibold text-editorial underline-offset-4 hover:underline">
-                      Estado de cuenta PDF
-                    </a>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </Tarjeta>
-      ) : null}
-
-      <section aria-labelledby="titulo-funciones-portal" className="animar-entrada escalon-5 grid gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-borde pb-3">
-          <div>
-            <p className="text-[11px] font-bold tracking-wider text-botanico uppercase">Accesos principales</p>
-            <h2 id="titulo-funciones-portal" className="mt-0.5 text-lg font-bold tracking-tight text-texto uppercase">
-              Menú de funciones de tu portal patrimonial
-            </h2>
-          </div>
-          <p className="text-xs text-tenue">Todo tu seguimiento contractual y de pagos en cuatro secciones claras.</p>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="tarjeta-funcion flex flex-col justify-between gap-4 border border-borde bg-superficie p-5 sombra-tarjeta">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="bg-oscuro px-2 py-0.5 text-[10px] font-bold tracking-wider text-acento uppercase">
-                  01 · Expedientes
-                </span>
-                <span className="inline-flex size-9 items-center justify-center bg-marca-suave text-marca-fuerte">
-                  <IconoContrato className="size-4.5" />
-                </span>
-              </div>
-              <div>
-                <h3 className="font-semibold text-texto">Lotes y contratos digitales</h3>
-                <p className="mt-1 text-xs leading-relaxed text-tenue">
-                  Avance de liquidación, descarga de contratos PDF e historial completo por parcela.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/mis-lotes"
-              className="inline-flex items-center justify-between border-t border-borde pt-3 text-xs font-semibold text-editorial hover:text-marca-fuerte"
-            >
-              <span>Ver expedientes</span>
-              <IconoFlecha className="tarjeta-funcion-indicador size-3.5" />
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ) : (
+          <section className="grid justify-items-start gap-3 rounded-tarjeta border border-dashed border-borde-fuerte bg-superficie p-8">
+            <h2 className="titulo-seccion text-xl text-texto">Aún no tienes lotes a tu nombre</h2>
+            <p className="texto-cuerpo max-w-lg text-sm text-tenue">
+              Cuando apartes un lote aparecerá aquí con su avance de pago, contrato y estado de cuenta.
+            </p>
+            <Link href="/desarrollos" className="boton-primario mt-2 h-11 px-5 text-sm">
+              <span>Explorar desarrollos</span>
+              <IconoFlecha className="flecha-cta size-4" />
             </Link>
-          </div>
+          </section>
+        )}
 
-          <div className="tarjeta-funcion flex flex-col justify-between gap-4 border border-borde bg-superficie p-5 sombra-tarjeta">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="bg-oscuro px-2 py-0.5 text-[10px] font-bold tracking-wider text-acento uppercase">
-                  02 · Tesorería Quentli
-                </span>
-                <span className="inline-flex size-9 items-center justify-center bg-marca-suave text-marca-fuerte">
-                  <IconoPagos className="size-4.5" />
-                </span>
-              </div>
-              <div>
-                <h3 className="font-semibold text-texto">Calendario y pagos en línea</h3>
-                <p className="mt-1 text-xs leading-relaxed text-tenue">
-                  Cuotas exigibles al centavo, pago seguro con pasarela Quentli y recibos PDF foliados.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/mis-pagos"
-              className="inline-flex items-center justify-between border-t border-borde pt-3 text-xs font-semibold text-editorial hover:text-marca-fuerte"
-            >
-              <span>Abrir calendario y cobros</span>
-              <IconoFlecha className="tarjeta-funcion-indicador size-3.5" />
-            </Link>
-          </div>
-
-          <div className="tarjeta-funcion flex flex-col justify-between gap-4 border border-borde bg-superficie p-5 sombra-tarjeta">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="bg-oscuro px-2 py-0.5 text-[10px] font-bold tracking-wider text-acento uppercase">
-                  03 · Resguardo KYC
-                </span>
-                <span className="inline-flex size-9 items-center justify-center bg-marca-suave text-marca-fuerte">
-                  <IconoEscudo className="size-4.5" />
-                </span>
-              </div>
-              <div>
-                <h3 className="font-semibold text-texto">Mi perfil y bóveda segura</h3>
-                <p className="mt-1 text-xs leading-relaxed text-tenue">
-                  Contacto actualizado, beneficiarios, documentación digital y rotación de contraseña.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/mi-perfil"
-              className="inline-flex items-center justify-between border-t border-borde pt-3 text-xs font-semibold text-editorial hover:text-marca-fuerte"
-            >
-              <span>Gestionar perfil y bóveda</span>
-              <IconoFlecha className="tarjeta-funcion-indicador size-3.5" />
-            </Link>
-          </div>
-
-          <div className="tarjeta-funcion flex flex-col justify-between gap-4 border border-borde bg-superficie p-5 sombra-tarjeta">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="bg-oscuro px-2 py-0.5 text-[10px] font-bold tracking-wider text-acento uppercase">
-                  04 · Asistencia
-                </span>
-                <span className="inline-flex size-9 items-center justify-center bg-marca-suave text-marca-fuerte">
-                  <IconoSoporte className="size-4.5" />
-                </span>
-              </div>
-              <div>
-                <h3 className="font-semibold text-texto">Atención y solicitudes</h3>
-                <p className="mt-1 text-xs leading-relaxed text-tenue">
-                  Aclaraciones de pago, dudas sobre tu plan o seguimiento directo con tu asesor.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/soporte"
-              className="inline-flex items-center justify-between border-t border-borde pt-3 text-xs font-semibold text-editorial hover:text-marca-fuerte"
-            >
-              <span>Abrir atención directa</span>
-              <IconoFlecha className="tarjeta-funcion-indicador size-3.5" />
-            </Link>
-          </div>
-        </div>
-      </section>
+        <nav aria-labelledby="titulo-accesos" className="grid gap-4">
+          <h2 id="titulo-accesos" className="titulo-seccion text-xl text-texto">
+            Accesos
+          </h2>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {ACCESOS.map(({ href, icono: Icono, titulo, detalle }) => (
+              <li key={href}>
+                <Link
+                  href={href}
+                  className="tarjeta-funcion group grid h-full gap-4 rounded-tarjeta border border-borde bg-superficie p-5"
+                >
+                  <span className="flex items-center justify-between">
+                    <span className="inline-flex size-10 items-center justify-center rounded-full bg-marca-suave text-oscuro">
+                      <Icono className="size-5" />
+                    </span>
+                    <IconoFlecha className="tarjeta-funcion-indicador size-4 text-tenue" />
+                  </span>
+                  <span className="grid gap-1">
+                    <span className="font-semibold text-texto">{titulo}</span>
+                    <span className="text-sm text-tenue">{detalle}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </div>
     </main>
   )
 }

@@ -89,37 +89,37 @@ export function SimuladorFinanciamiento({
   const pctInicial = precioCentavos > 0 ? (engancheTotal * 100) / precioCentavos : 0
 
   return (
-    <Tarjeta className="grid gap-0 overflow-hidden rounded-none border-borde bg-superficie p-0">
-      <div className="border-b border-oscuro-suave bg-oscuro px-5 py-4 text-sobre-marca sm:px-6">
+    <Tarjeta className="grid gap-0 overflow-hidden rounded-tarjeta border-borde bg-superficie p-0 sombra-tarjeta">
+      <div className="degradado-oscuro textura-topografica px-5 py-5 text-sobre-marca sm:px-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-none border border-sobre-marca/25 bg-oscuro-suave text-acento">
+            <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-white/10 text-acento">
               <IconoCalculadora className="size-5" />
             </span>
             <div>
-              <p className="text-xs font-bold tracking-wider text-acento uppercase">Calculadora de financiamiento directo</p>
-              <h2 className="mt-0.5 text-lg font-bold text-sobre-marca sm:text-xl">Simula tu apartado, enganche y mensualidades sin interés</h2>
+              <p className="text-sm font-medium text-acento">Calculadora de financiamiento directo</p>
+              <h3 className="mt-0.5 text-lg font-semibold text-sobre-marca sm:text-xl">Simula tu apartado, enganche y mensualidades sin interés</h3>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-none border border-sobre-marca/25 bg-oscuro-suave px-3 py-1 text-xs font-medium text-sobre-marca">
+          <span className="inline-flex items-center gap-1.5 rounded-pastilla bg-white/10 px-3 py-1.5 text-xs font-medium text-sobre-marca">
             <span className="size-2 rounded-full bg-lote-disponible" aria-hidden="true" />
             <span>Plan directo 0% interés</span>
           </span>
         </div>
       </div>
 
-      <div className="grid gap-5 p-5 sm:p-6">
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-6 p-5 sm:p-7">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           {tieneCatalogo && desarrollos ? (
-            <div className="grid gap-1.5">
-              <label htmlFor="sim_desarrollo" className="text-xs font-medium text-tenue uppercase">
+            <div className="grid min-w-0 gap-1.5">
+              <label htmlFor="sim_desarrollo" className="text-sm font-medium text-texto">
                 Desarrollo
               </label>
               <select
                 id="sim_desarrollo"
                 value={desarrolloActivo?.id ?? 0}
                 onChange={(e) => seleccionarDesarrollo(Number(e.target.value))}
-                className="h-10 rounded-control border border-borde bg-superficie px-3 text-sm font-medium text-texto focus:border-marca focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-marca-fuerte"
+                className="h-10 w-full min-w-0 rounded-control border border-borde bg-superficie px-3 text-sm font-medium text-texto focus:border-marca focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-marca-fuerte"
               >
                 {desarrollos.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -131,15 +131,15 @@ export function SimuladorFinanciamiento({
           ) : null}
 
           {lotesOrdenados.length > 0 && loteActivo ? (
-            <div className="grid gap-1.5">
-              <label htmlFor="sim_lote" className="text-xs font-medium text-tenue uppercase">
+            <div className="grid min-w-0 gap-1.5">
+              <label htmlFor="sim_lote" className="text-sm font-medium text-texto">
                 Lote disponible
               </label>
               <select
                 id="sim_lote"
                 value={loteActivo.id}
                 onChange={(e) => setLoteSelId(Number(e.target.value))}
-                className="h-10 rounded-control border border-borde bg-superficie px-3 text-sm font-medium text-texto focus:border-marca focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-marca-fuerte"
+                className="h-10 w-full min-w-0 rounded-control border border-borde bg-superficie px-3 text-sm font-medium text-texto focus:border-marca focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-marca-fuerte"
               >
                 {lotesOrdenados.map((l) => (
                   <option key={l.id} value={l.id}>
@@ -149,8 +149,8 @@ export function SimuladorFinanciamiento({
               </select>
             </div>
           ) : (
-            <div className="grid gap-1.5">
-              <label htmlFor="sim_precio" className="text-xs font-medium text-tenue uppercase">
+            <div className="grid min-w-0 gap-1.5">
+              <label htmlFor="sim_precio" className="text-sm font-medium text-texto">
                 Valor estimado del lote (MXN)
               </label>
               <input
@@ -166,8 +166,8 @@ export function SimuladorFinanciamiento({
             </div>
           )}
 
-          <div className="grid gap-1.5">
-            <span className="text-xs font-medium text-tenue uppercase">Enganche inicial</span>
+          <div className="grid min-w-0 gap-1.5">
+            <span className="text-sm font-medium text-texto">Enganche inicial</span>
             <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Porcentaje de enganche">
               {porcentajesEnganche.map((pct) => (
                 <button
@@ -175,7 +175,7 @@ export function SimuladorFinanciamiento({
                   type="button"
                   aria-pressed={pctEnganche === pct}
                   onClick={() => setPctEnganche(pct)}
-                  className={`boton-animado cifra h-10 cursor-pointer rounded-none border text-xs font-semibold ${pctEnganche === pct
+                  className={`boton-animado cifra h-10 cursor-pointer rounded-control border text-sm font-semibold ${pctEnganche === pct
                       ? 'border-marca bg-marca text-sobre-marca shadow-xs'
                       : 'border-borde bg-superficie text-texto hover:border-texto'
                     }`}
@@ -186,8 +186,8 @@ export function SimuladorFinanciamiento({
             </div>
           </div>
 
-          <div className="grid gap-1.5">
-            <span className="text-xs font-medium text-tenue uppercase">Plazo en meses</span>
+          <div className="grid min-w-0 gap-1.5">
+            <span className="text-sm font-medium text-texto">Plazo en meses</span>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6" role="group" aria-label="Plazo en meses">
               {plazosDisponibles.map((m) => (
                 <button
@@ -195,7 +195,7 @@ export function SimuladorFinanciamiento({
                   type="button"
                   aria-pressed={plazoMeses === m}
                   onClick={() => setPlazoMeses(m)}
-                  className={`boton-animado cifra h-10 cursor-pointer rounded-none border text-xs font-semibold ${plazoMeses === m
+                  className={`boton-animado cifra h-10 cursor-pointer rounded-control border text-sm font-semibold ${plazoMeses === m
                       ? 'border-marca bg-marca text-sobre-marca shadow-xs'
                       : 'border-borde bg-superficie text-texto hover:border-texto'
                     }`}

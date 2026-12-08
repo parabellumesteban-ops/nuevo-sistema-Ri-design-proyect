@@ -58,30 +58,30 @@ export function FormularioContactoTya({
   const sufijo = esPlenares ? 'pl' : 'tya'
 
   return (
-    <div className={esPlenares ? 'mx-auto max-w-[645px]' : 'grid gap-4'}>
+    <div className={esPlenares ? 'mx-auto max-w-[645px]' : 'grid gap-6 rounded-tarjeta border border-borde bg-fondo p-6 sm:p-8'}>
       {titulo ? (
         <div className={esPlenares ? 'mb-6 text-center' : 'space-y-1.5'}>
           <h2
             className={
               esPlenares
                 ? 'font-serif text-3xl font-medium tracking-[0.08em] text-texto uppercase sm:text-4xl'
-                : 'text-2xl font-bold tracking-tight text-texto uppercase sm:text-3xl'
+                : 'titulo-seccion text-2xl text-texto sm:text-3xl'
             }
           >
             {titulo}
           </h2>
-          {subtitulo ? <p className="text-sm text-tenue">{subtitulo}</p> : null}
+          {subtitulo ? <p className="texto-cuerpo text-sm text-tenue">{subtitulo}</p> : null}
         </div>
       ) : null}
 
-      <form method="post" onSubmit={enviar} className="grid gap-4">
+      <form method="post" onSubmit={enviar} className="@container grid gap-4">
         {estado?.mensaje ? (
           <Alerta tono={estado.ok ? 'exito' : 'error'}>{estado.mensaje}</Alerta>
         ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1">
-            <label htmlFor={`contacto_nombre_${sufijo}`} className="text-xs font-medium text-tenue">
+        <div className="grid gap-4 @lg:grid-cols-2">
+          <div className="grid gap-1.5">
+            <label htmlFor={`contacto_nombre_${sufijo}`} className="text-sm font-medium text-texto">
               Nombre completo*
             </label>
             <input
@@ -99,8 +99,8 @@ export function FormularioContactoTya({
             />
           </div>
 
-          <div className="grid gap-1">
-            <label htmlFor={`contacto_tel_${sufijo}`} className="text-xs font-medium text-tenue">
+          <div className="grid gap-1.5">
+            <label htmlFor={`contacto_tel_${sufijo}`} className="text-sm font-medium text-texto">
               Teléfono / WhatsApp
             </label>
             <input
@@ -118,9 +118,9 @@ export function FormularioContactoTya({
           </div>
         </div>
 
-        <div className={desarrolloFijo ? 'grid gap-1' : 'grid gap-4 sm:grid-cols-2'}>
-          <div className="grid gap-1">
-            <label htmlFor={`contacto_email_${sufijo}`} className="text-xs font-medium text-tenue">
+        <div className={desarrolloFijo ? 'grid gap-1' : 'grid gap-4 @lg:grid-cols-2'}>
+          <div className="grid gap-1.5">
+            <label htmlFor={`contacto_email_${sufijo}`} className="text-sm font-medium text-texto">
               Correo electrónico*
             </label>
             <input
@@ -139,8 +139,8 @@ export function FormularioContactoTya({
           </div>
 
           {!desarrolloFijo ? (
-            <div className="grid gap-1">
-              <label htmlFor={`contacto_desarrollo_${sufijo}`} className="text-xs font-medium text-tenue">
+            <div className="grid gap-1.5">
+              <label htmlFor={`contacto_desarrollo_${sufijo}`} className="text-sm font-medium text-texto">
                 Desarrollo de tu interés
               </label>
               <select
@@ -160,8 +160,8 @@ export function FormularioContactoTya({
           ) : null}
         </div>
 
-        <div className="grid gap-1">
-          <label htmlFor={`contacto_msg_${sufijo}`} className="text-xs font-medium text-tenue">
+        <div className="grid gap-1.5">
+          <label htmlFor={`contacto_msg_${sufijo}`} className="text-sm font-medium text-texto">
             Mensaje*
           </label>
           <textarea
@@ -184,17 +184,17 @@ export function FormularioContactoTya({
           />
         </div>
 
-        <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-[11px] leading-snug text-tenue">
+        <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs leading-relaxed text-tenue">
           <input
             type="checkbox"
             name="aceptaAviso"
             value="si"
             required
-            className="mt-0.5 size-4 shrink-0 border border-texto accent-oscuro"
+            className="mt-0.5 size-4 shrink-0 cursor-pointer accent-oscuro"
           />
           <span>
-            Acepto ser contactado por un asesor patrimonial de Ruiz Inmobiliaria conforme al{' '}
-            <Link href="/aviso-de-privacidad" className="font-semibold text-editorial underline underline-offset-2 hover:text-marca-fuerte">
+            Acepto que un asesor de Ruiz Inmobiliaria me contacte conforme al{' '}
+            <Link href="/aviso-de-privacidad" className="font-semibold text-oscuro underline underline-offset-2">
               Aviso de Privacidad Integral
             </Link>
             .
@@ -208,11 +208,11 @@ export function FormularioContactoTya({
             className={
               esPlenares
                 ? 'boton-animado inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-none bg-botanico px-8 text-sm font-medium tracking-wider text-sobre-marca uppercase hover:bg-oscuro disabled:opacity-60 sm:w-1/2'
-                : 'btn-tya h-11 cursor-pointer px-10 text-sm tracking-wider uppercase disabled:opacity-60'
+                : 'boton-primario h-12 w-full cursor-pointer px-8 text-sm disabled:opacity-60 sm:w-auto'
             }
           >
-            <span>{pendiente ? 'Enviando…' : 'Enviar'}</span>
-            <IconoFlecha className="size-3.5" />
+            <span>{pendiente ? 'Enviando…' : 'Enviar mensaje'}</span>
+            <IconoFlecha className="flecha-cta size-4" />
           </button>
         </div>
       </form>

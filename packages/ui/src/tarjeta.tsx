@@ -12,8 +12,8 @@ export function Tarjeta({ className, interactiva = false, ...props }: ComponentP
   return (
     <section
       className={cn(
-        'animar-entrada rounded-tarjeta border border-borde bg-superficie p-6 sombra-tarjeta transition-all duration-200',
-        interactiva && 'hover:-translate-y-0.5 hover:border-borde-fuerte hover:sombra-elevada',
+        'animar-entrada rounded-tarjeta border border-borde bg-superficie p-6 sombra-tarjeta',
+        interactiva && 'tarjeta-interactiva',
         className,
       )}
       {...props}
@@ -40,17 +40,19 @@ export function EncabezadoSeccion({
   return (
     <section
       className={cn(
-        'animar-entrada pleca-arquitectonica sombra-tarjeta relative overflow-hidden rounded-none border border-oscuro-suave border-l-4 border-l-acento bg-oscuro p-6 text-sobre-marca sm:p-7',
+        'animar-entrada degradado-oscuro sombra-elevada relative isolate overflow-hidden rounded-tarjeta p-6 text-sobre-marca sm:p-8',
         className,
       )}
     >
+      <div aria-hidden="true" className="textura-topografica-clara pointer-events-none absolute inset-0 -z-10" />
+      <img src="/marca/corona.svg" alt="" aria-hidden="true" className="pointer-events-none absolute -right-6 -bottom-8 -z-10 h-40 w-auto opacity-[0.07]" />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-1.5">
           {etiqueta ? (
-            <p className="text-[11px] font-bold tracking-widest text-acento uppercase">{etiqueta}</p>
+            <p className="text-xs font-semibold text-acento">{etiqueta}</p>
           ) : null}
-          <h1 className="font-serif text-2xl font-semibold tracking-tight text-sobre-marca sm:text-3xl">{titulo}</h1>
-          {subtitulo ? <p className="max-w-3xl text-sm text-sobre-marca/80">{subtitulo}</p> : null}
+          <h1 className="titulo-seccion text-2xl text-sobre-marca sm:text-3xl">{titulo}</h1>
+          {subtitulo ? <p className="texto-cuerpo max-w-3xl text-sm text-sobre-marca/80">{subtitulo}</p> : null}
         </div>
         {acciones ? <div className="flex shrink-0 flex-wrap items-center gap-2">{acciones}</div> : null}
       </div>
@@ -102,16 +104,17 @@ export function Insignia({
   className,
   children,
   ...props
-}: ComponentProps<'span'> & { tono?: 'neutro' | 'exito' | 'peligro' | 'aviso' | 'marca'; punto?: boolean }) {
+}: ComponentProps<'span'> & { tono?: 'neutro' | 'exito' | 'peligro' | 'aviso' | 'marca' | 'info'; punto?: boolean }) {
   const clases = {
     neutro: 'bg-superficie-tenue text-tenue border-borde',
+    info: 'bg-cielo-suave text-cielo-texto border-cielo/40',
     exito: 'bg-exito-fondo text-exito border-exito/30',
     peligro: 'bg-peligro-fondo text-peligro border-peligro/30',
     aviso: 'bg-aviso-fondo text-aviso border-aviso/30',
     marca: 'bg-marca-suave text-oscuro border-acento/60',
   }
   return (
-    <span className={cn('inline-flex items-center gap-1.5 rounded-xs border px-2.5 py-0.5 text-xs font-medium tracking-wide', clases[tono], className)} {...props}>
+    <span className={cn('inline-flex items-center gap-1.5 rounded-pastilla border px-2.5 py-0.5 text-xs font-medium', clases[tono], className)} {...props}>
       {punto ? <span className="size-1.5 rounded-full bg-current" aria-hidden="true" /> : null}
       {children}
     </span>

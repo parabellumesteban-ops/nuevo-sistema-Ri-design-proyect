@@ -206,7 +206,7 @@ export default async function PaginaNosotros() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-8 px-4 sm:px-6">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-bold tracking-[0.2em] text-lujo uppercase">Estándares de operación</p>
-            <h2 className="font-serif text-3xl font-medium tracking-[0.06em] uppercase">
+            <h2 className="font-serif text-3xl font-bold tracking-[0.06em] uppercase">
               Planimetría CAD, cifrado bancario y cumplimiento LFPDPPP
             </h2>
             <p className="text-sm leading-relaxed text-sobre-marca/80">
