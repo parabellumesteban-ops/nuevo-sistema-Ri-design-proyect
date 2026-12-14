@@ -277,7 +277,7 @@ services:
       - ruiz_v2_caddy_config:/config
 
   minio:
-    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c}
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest@sha256:a5d54a78afeaed84a5e8b58e68bb19257945156cecf1ed3bf463e9301a514ac4}
     profiles: [ "minio" ]
     restart: unless-stopped
     logging: *logging-defecto
